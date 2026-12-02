@@ -19,6 +19,7 @@ import { isRequirementState, validateTransition } from "./lifecycle.mjs";
  * @property {number} revision
  * @property {string} createdAt
  * @property {string} updatedAt
+ * @property {{provider: "github", number: number, url: string, state: string, importedAt: string} | null} remote
  * @property {string} [sourceHash]
  * @property {boolean} [externalModified]
  */
@@ -69,6 +70,54 @@ export class RequirementStore {
   }
 
   /**
+   * @param {{number: number, title: string, body: string, url: string, state: string}} issue
+   */
+  async importGithubIssue(issue) {
+    if (!Number.isSafeInteger(issue.number) || issue.number < 1) throw new DomainError("VALIDATION_ERROR", "GitHub issue number must be positive", 400);
+    const title = requiredText(issue.title, "title");
+    const problem = issue.body.trim() ? issue.body.trim() : "GitHub Issue 未提供正文。";
+    const url = new URL(issue.url);
+    if (url.protocol !== "https:") throw new DomainError("VALIDATION_ERROR", "GitHub issue URL must use HTTPS", 400);
+    await this.init();
+
+    return this.withLock(async () => {
+      const existing = (await this.list({ includeArchived: true })).find((requirement) => requirement.remote?.provider === "github" && requirement.remote.number === issue.number);
+      if (existing) return { requirement: existing, duplicate: true };
+      const id = await this.nextId();
+      const now = new Date().toISOString();
+      /** @type {Requirement["remote"]} */
+      const remote = { provider: "github", number: issue.number, url: url.toString(), state: issue.state, importedAt: now };
+      /** @type {Requirement} */
+      const requirement = {
+        id,
+        title,
+        problem,
+        state: "inbox",
+        acceptanceCriteria: [],
+        nonGoals: [],
+        taskDrafts: [],
+        dependencies: [],
+        risks: [],
+        revision: 1,
+        createdAt: now,
+        updatedAt: now,
+        remote,
+      };
+      const event = {
+        eventId: randomUUID(),
+        type: "requirement.imported",
+        requirementId: id,
+        revision: 1,
+        actor: "github-import",
+        at: now,
+        data: remote,
+      };
+      await this.commit(requirement, event, null);
+      return { requirement, duplicate: false };
+    });
+  }
+
+  /**
    * @param {{title: string, problem: string, actor?: string}} input
    * @returns {Promise<Requirement>}
    */
@@ -94,6 +143,7 @@ export class RequirementStore {
         revision: 1,
         createdAt: now,
         updatedAt: now,
+        remote: null,
       };
       const event = {
         eventId: randomUUID(),
@@ -400,6 +450,7 @@ function serializeRequirement(requirement) {
     `taskDrafts: ${JSON.stringify(requirement.taskDrafts)}`,
     `dependencies: ${JSON.stringify(requirement.dependencies)}`,
     `risks: ${JSON.stringify(requirement.risks)}`,
+    `remote: ${JSON.stringify(requirement.remote)}`,
     `revision: ${requirement.revision}`,
     `createdAt: ${JSON.stringify(requirement.createdAt)}`,
     `updatedAt: ${JSON.stringify(requirement.updatedAt)}`,
@@ -458,6 +509,7 @@ export function parseRequirement(source, expectedId) {
     const taskDrafts = parseStringList(fields.taskDrafts, "taskDrafts");
     const dependencies = parseStringList(fields.dependencies, "dependencies");
     const risks = parseStringList(fields.risks, "risks");
+    const remote = fields.remote === undefined ? null : JSON.parse(fields.remote);
     if (id !== expectedId || !isRequirementState(state) || !Number.isSafeInteger(revision) || revision < 1) {
       throw new Error("Invalid requirement fields");
     }
@@ -474,6 +526,7 @@ export function parseRequirement(source, expectedId) {
       revision,
       createdAt: requiredText(createdAt, "createdAt"),
       updatedAt: requiredText(updatedAt, "updatedAt"),
+      remote,
       sourceHash,
       externalModified,
     };

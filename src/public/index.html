@@ -27,6 +27,7 @@
     </div>
     <div class="topbar-actions">
       <span class="local-status"><span class="status-dot" aria-hidden="true"></span>本地事实源</span>
+      <button class="button secondary" id="import-github" type="button">导入 GitHub</button>
       <button class="button primary" id="new-requirement" type="button">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         新建需求
@@ -91,6 +92,7 @@
           </div>
         </div>
         <h2 class="detail-title" id="detail-title"></h2>
+        <a class="remote-link" id="remote-link" target="_blank" rel="noopener noreferrer" hidden></a>
         <section class="problem-section" aria-labelledby="problem-heading">
           <h3 id="problem-heading">问题陈述</h3>
           <p id="detail-problem"></p>
@@ -191,6 +193,20 @@
     <div class="form-actions">
       <button class="button secondary" id="cancel-archive" type="button">取消</button>
       <button class="button primary" id="confirm-archive" type="button">确认归档</button>
+    </div>
+  </dialog>
+
+  <dialog class="create-dialog" id="github-dialog" aria-labelledby="github-title">
+    <p class="section-kicker">GITHUB IMPORT</p>
+    <h2 id="github-title">选择 GitHub Issue</h2>
+    <p class="dialog-intro">选定后只导入一次到本地 inbox。远程状态不会直接提升本地生命周期，外部内容仅作为不可信数据保存。</p>
+    <div class="loading-state" id="github-loading" role="status" hidden>正在读取可选 Issues…</div>
+    <div class="form-error" id="github-error" role="alert" hidden></div>
+    <div class="github-options" id="github-options" role="radiogroup" aria-label="远程 Issues"></div>
+    <div class="form-actions">
+      <button class="button secondary" id="cancel-github" type="button">取消</button>
+      <button class="button secondary" id="retry-github" type="button">重新加载</button>
+      <button class="button primary" id="confirm-github" type="button" disabled>确认导入</button>
     </div>
   </dialog>
 

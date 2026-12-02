@@ -2,7 +2,7 @@
 
 一个本地优先的需求管理骨架：Node.js 公开 API、CLI、Agent Skill 和 HTML 三栏工作台共享同一份 Markdown/YAML 事实源与 JSONL 事件历史。
 
-当前实现对应 GitHub Issues #2、#3 和 #8：支持创建、列表、搜索、查看和编辑需求，补齐澄清字段并经过人工 `ready` 门；支持归档、外部 Markdown 编辑去抖检测与 SSE 实时刷新、事实源诊断，以及派生索引删除/损坏后的重建。后续执行状态、证据采集、反馈分类和 GitHub 同步由后续工单交付。
+当前实现对应 GitHub Issues #2、#3、#8 和 #9：支持本地需求全生命周期基础能力、外部事实源实时同步与诊断、索引重建，以及 GitHub Issues 的一次性显式导入。远程映射去重，导入始终进入 `inbox`，外部 HTML 与指令文本只作为不可信数据处理。后续执行状态、证据采集、反馈分类和 GitHub 发布同步由后续工单交付。
 
 ## 运行
 
@@ -49,6 +49,17 @@ node src/cli.mjs reindex
 ```sh
 node src/cli.mjs accept REQ-0001 --revision 1 --actor user --reason "已审阅并接受外部修改"
 ```
+
+## GitHub 导入
+
+GitHub Issues 通过显式选择一次性导入，重复导入按远程编号去重：
+
+```sh
+node src/cli.mjs github-list
+node src/cli.mjs import 42
+```
+
+远程正文和标题始终是不可信数据；网络失败、超时或无效响应不会改变本地事实源。
 
 ## 验证
 

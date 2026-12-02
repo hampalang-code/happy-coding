@@ -1,0 +1,58 @@
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+
+export async function makeFakeGithub(t, issues) {
+  const directory = await mkdtemp(join(tmpdir(), "fake-github-"));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const scriptPath = join(directory, "fake-gh.mjs");
+  const fixturePath = join(directory, "fixture.json");
+  await writeFile(fixturePath, JSON.stringify({ issues }), "utf8");
+  await writeFile(scriptPath, `
+import { readFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
+const args = process.argv.slice(2);
+const mode = process.env.FAKE_GH_MODE || "success";
+const wait = Number(process.env.FAKE_GH_DELAY || 0);
+if (wait) await delay(wait);
+if (mode === "fail" || mode === "timeout") {
+  console.error("simulated GitHub failure");
+  process.exit(1);
+}
+if (mode === "invalid") {
+  console.log("not-json");
+  process.exit(0);
+}
+const fixture = JSON.parse(await readFile(process.env.FAKE_GH_FIXTURE, "utf8"));
+if (args[0] === "issue" && args[1] === "list") {
+  console.log(JSON.stringify(fixture.issues.map(({ number, title, url, state }) => ({ number, title, url, state }))));
+  process.exit(0);
+}
+if (args[0] === "issue" && args[1] === "view") {
+  const issue = fixture.issues.find((item) => item.number === Number(args[2]));
+  if (!issue) {
+    console.error("issue not found");
+    process.exit(1);
+  }
+  console.log(JSON.stringify(issue));
+  process.exit(0);
+}
+console.error("unexpected gh arguments: " + args.join(" "));
+process.exit(1);
+`, "utf8");
+
+  const binDirectory = join(directory, "bin");
+  await mkdir(binDirectory);
+  if (process.platform === "win32") {
+    await writeFile(join(binDirectory, "gh.cmd"), `@echo off\r\n"${process.execPath}" "${scriptPath}" %*\r\n`, "utf8");
+  } else {
+    const executable = join(binDirectory, "gh");
+    await writeFile(executable, `#!/bin/sh\nexec "${process.execPath}" "${scriptPath}" "$@"\n`, "utf8");
+    await chmod(executable, 0o755);
+  }
+  return {
+    PATH: `${binDirectory}${delimiter}${process.env.PATH}`,
+    FAKE_GH_FIXTURE: fixturePath,
+    GITHUB_TIMEOUT_MS: "2000",
+  };
+}

@@ -3,6 +3,7 @@ import { RequirementStore } from "./store.mjs";
 import { startHttpServer } from "./server.mjs";
 import { diagnoseWorkspace } from "./diagnostics.mjs";
 import { RequirementIndex } from "./index.mjs";
+import { GithubImporter } from "./github.mjs";
 
 const [command = "help", ...args] = process.argv.slice(2);
 const store = new RequirementStore(process.cwd());
@@ -50,6 +51,10 @@ try {
       reason: optionalOption(args, "--reason"),
       confirmed: args.includes("--confirm"),
     }), null, 2));
+  } else if (command === "github-list") {
+    console.log(JSON.stringify(await new GithubImporter(process.cwd(), store).list(), null, 2));
+  } else if (command === "import") {
+    console.log(JSON.stringify(await new GithubImporter(process.cwd(), store).import(Number(args[0])), null, 2));
   } else if (command === "doctor") {
     const report = await diagnoseWorkspace(process.cwd());
     console.log(JSON.stringify({ ok: report.ok, diagnostics: report.diagnostics }, null, 2));
@@ -68,7 +73,7 @@ try {
       reason: optionalOption(args, "--reason"),
     }), null, 2));
   } else {
-    console.log("Commands: create --title <title> --problem <problem> | list [--all] | show <id> | update <id> [fields] --revision <number> | transition <id> <state> --revision <number> [--actor <actor>] [--confirm] [--reason <reason>] | accept <id> --revision <number> --actor user [--reason <reason>] | archive <id> --revision <number> --actor user [--reason <reason>] | doctor | reindex | serve [--port <port>]");
+    console.log("Commands: create --title <title> --problem <problem> | list [--all] | show <id> | update <id> [fields] --revision <number> | transition <id> <state> --revision <number> [--actor <actor>] [--confirm] [--reason <reason>] | accept <id> --revision <number> --actor user [--reason <reason>] | archive <id> --revision <number> --actor user [--reason <reason>] | github-list | import <number> | doctor | reindex | serve [--port <port>]");
   }
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));

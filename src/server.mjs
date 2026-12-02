@@ -7,6 +7,7 @@ import { availableActions } from "./lifecycle.mjs";
 import { RequirementWatcher } from "./change-watcher.mjs";
 import { diagnoseWorkspace } from "./diagnostics.mjs";
 import { RequirementIndex } from "./index.mjs";
+import { GithubImporter } from "./github.mjs";
 
 const requirementRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})$`);
 const eventsRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/events$`);
@@ -28,6 +29,7 @@ export async function startHttpServer(options = {}) {
   const cwd = options.cwd || process.cwd();
   const store = new RequirementStore(cwd);
   const index = new RequirementIndex(cwd);
+  const github = new GithubImporter(cwd, store);
   /** @type {Set<http.ServerResponse>} */
   const liveClients = new Set();
   let changeId = 0;
@@ -72,6 +74,15 @@ export async function startHttpServer(options = {}) {
       }
       if (request.method === "GET" && url.pathname === "/api/health") {
         return send(response, 200, { status: "ok" });
+      }
+      if (request.method === "GET" && url.pathname === "/api/github/issues") {
+        return send(response, 200, { issues: await github.list() });
+      }
+      if (request.method === "POST" && url.pathname === "/api/github/import") {
+        const input = await readJson(request);
+        const result = await github.import(input.number);
+        if (!result.duplicate) await index.invalidate();
+        return send(response, result.duplicate ? 200 : 201, result);
       }
       if (request.method === "GET" && url.pathname === "/api/diagnostics") {
         const report = await diagnoseWorkspace(cwd);

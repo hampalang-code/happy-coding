@@ -17,14 +17,15 @@ export async function makeTempRepo(t) {
   contexts.set(t, stops);
   t.after(async () => {
     for (const stop of stops) await stop();
-    await rm(cwd, { recursive: true, force: true });
+    await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
   return cwd;
 }
 
-export async function startServer(t, cwd) {
+export async function startServer(t, cwd, env = {}) {
   const child = spawn(process.execPath, [cliPath, "serve", "--port", "0"], {
     cwd,
+    env: { ...process.env, ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let stderr = "";

@@ -13,6 +13,7 @@
  * @property {string} createdAt
  * @property {boolean} [externalModified]
  * @property {string} updatedAt
+ * @property {{provider: "github", number: number, url: string, state: string, importedAt: string} | null} remote
  *
  * @typedef {object} RequirementEvent
  * @property {string} type
@@ -63,6 +64,7 @@ const elements = {
   detailRevision: query("#detail-revision", HTMLElement),
   detailCreated: query("#detail-created", HTMLElement),
   detailUpdated: query("#detail-updated", HTMLElement),
+  remoteLink: query("#remote-link", HTMLAnchorElement),
   activityEmpty: query("#activity-empty", HTMLElement),
   eventList: query("#event-list", HTMLOListElement),
   createDialog: query("#create-dialog", HTMLDialogElement),
@@ -83,6 +85,11 @@ const elements = {
   archiveDialog: query("#archive-dialog", HTMLDialogElement),
   confirmReady: query("#confirm-ready", HTMLButtonElement),
   confirmArchive: query("#confirm-archive", HTMLButtonElement),
+  githubDialog: query("#github-dialog", HTMLDialogElement),
+  githubLoading: query("#github-loading", HTMLElement),
+  githubError: query("#github-error", HTMLElement),
+  githubOptions: query("#github-options", HTMLDivElement),
+  confirmGithub: query("#confirm-github", HTMLButtonElement),
   toast: query("#toast", HTMLElement),
 };
 
@@ -243,6 +250,13 @@ function renderDetail() {
   elements.detailRevision.textContent = String(requirement.revision);
   elements.detailCreated.textContent = formatTime(requirement.createdAt);
   elements.detailUpdated.textContent = formatTime(requirement.updatedAt);
+  elements.remoteLink.hidden = !requirement.remote;
+  if (requirement.remote) {
+    elements.remoteLink.textContent = `打开 GitHub Issue #${requirement.remote.number}`;
+    elements.remoteLink.href = requirement.remote.url;
+  } else {
+    elements.remoteLink.removeAttribute("href");
+  }
   if (!state.editing) {
     elements.editForm.hidden = true;
     elements.editError.hidden = true;
@@ -379,7 +393,9 @@ function renderEvents() {
       ? "需求已创建"
       : event.type === "requirement.transitioned"
         ? `状态迁移：${event.data?.from || "未知"} → ${event.data?.to || "未知"}`
-        : event.type === "requirement.archived" ? "需求已归档" : "需求已修订";
+        : event.type === "requirement.archived"
+          ? "需求已归档"
+          : event.type === "requirement.imported" ? "已从 GitHub 导入" : "需求已修订";
     const meta = document.createElement("div");
     meta.className = "event-meta";
     meta.textContent = `${event.actor} · 修订 ${event.revision} · ${formatTime(event.at)}`;
@@ -418,6 +434,56 @@ function closeDialog(dialog) {
     dialog.classList.remove("is-closing");
     dialog.close();
   }, 150);
+}
+
+function closeCreateDialog() {
+  closeDialog(elements.createDialog);
+}
+
+async function openGithubDialog() {
+  showDialog(elements.githubDialog);
+  await loadGithubIssues();
+}
+
+async function loadGithubIssues() {
+  elements.githubLoading.hidden = false;
+  elements.githubError.hidden = true;
+  elements.confirmGithub.disabled = true;
+  elements.githubOptions.replaceChildren();
+  try {
+    const { issues } = await request("/api/github/issues");
+    for (const issue of issues) {
+      const label = document.createElement("label");
+      label.className = "github-option";
+      label.dataset.githubNumber = String(issue.number);
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = "github-issue";
+      input.value = String(issue.number);
+      input.addEventListener("change", () => { elements.confirmGithub.disabled = false; });
+      const number = document.createElement("span");
+      number.className = "github-number";
+      number.textContent = `#${issue.number}`;
+      const title = document.createElement("span");
+      title.className = "github-title";
+      title.textContent = issue.title;
+      const meta = document.createElement("span");
+      meta.className = "github-meta";
+      meta.textContent = issue.imported ? `${issue.state} · 已导入` : issue.state;
+      label.append(input, number, title, meta);
+      elements.githubOptions.append(label);
+    }
+    if (issues.length === 0) {
+      const empty = document.createElement("p");
+      empty.textContent = "远程仓库没有可导入的 Issues。";
+      elements.githubOptions.append(empty);
+    }
+  } catch (error) {
+    elements.githubError.textContent = `读取失败：${toUiError(error).message}。请检查网络或 gh 登录状态后重试。`;
+    elements.githubError.hidden = false;
+  } finally {
+    elements.githubLoading.hidden = true;
+  }
 }
 
 function closeCreateDialog() {
@@ -466,7 +532,7 @@ for (const id of ["#new-requirement", "#empty-create"]) {
 for (const id of ["#close-create", "#cancel-create"]) {
   query(id, HTMLElement).addEventListener("click", closeCreateDialog);
 }
-for (const dialog of [elements.createDialog, elements.readyDialog, elements.archiveDialog]) {
+for (const dialog of [elements.createDialog, elements.readyDialog, elements.archiveDialog, elements.githubDialog]) {
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();
     closeDialog(dialog);
@@ -484,6 +550,29 @@ query("#reindex", HTMLElement).addEventListener("click", async (event) => {
     showAppError(error);
   } finally {
     button.disabled = false;
+  }
+});
+
+query("#import-github", HTMLElement).addEventListener("click", openGithubDialog);
+query("#cancel-github", HTMLElement).addEventListener("click", () => closeDialog(elements.githubDialog));
+query("#retry-github", HTMLElement).addEventListener("click", loadGithubIssues);
+elements.confirmGithub.addEventListener("click", async () => {
+  const selected = query('input[name="github-issue"]:checked', HTMLInputElement);
+  elements.confirmGithub.disabled = true;
+  elements.githubError.hidden = true;
+  try {
+    const result = await request("/api/github/import", {
+      method: "POST",
+      body: JSON.stringify({ number: Number(selected.value) }),
+    });
+    closeDialog(elements.githubDialog);
+    await refresh(result.requirement.id);
+    showToast(result.duplicate ? `${result.requirement.id} 已存在，未重复导入` : `${result.requirement.id} 已导入到 inbox`);
+  } catch (error) {
+    elements.githubError.textContent = `导入失败：${toUiError(error).message}。选择已保留，请修复问题后重试。`;
+    elements.githubError.hidden = false;
+  } finally {
+    elements.confirmGithub.disabled = false;
   }
 });
 
