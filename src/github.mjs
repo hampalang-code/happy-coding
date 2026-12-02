@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { DomainError, RequirementStore } from "./store.mjs";
+import { isGithubRequirement } from "./github-mapping.mjs";
 
 export class GithubImporter {
   /** @param {string} cwd @param {RequirementStore} [store] */
@@ -17,13 +18,15 @@ export class GithubImporter {
     const summaries = /** @type {any[]} */ (issues);
     return summaries.map((issue) => ({
       ...validateIssueSummary(issue),
-      imported: local.some((requirement) => requirement.remote?.provider === "github" && requirement.remote.number === issue.number),
+      imported: local.some((requirement) => isGithubRequirement(requirement, issue.number)),
     }));
   }
 
   /** @param {number} number */
   async import(number) {
+    if (!Number.isSafeInteger(number) || number < 1) throw new DomainError("VALIDATION_ERROR", "GitHub issue number must be positive", 400);
     const issue = validateIssueDetail(await runGithub(["issue", "view", String(number), "--json", "number,title,body,url,state"]));
+    if (issue.number !== number) invalidResponse();
     return this.store.importGithubIssue(issue);
   }
 }
@@ -80,7 +83,7 @@ function terminateGithub(child) {
 
 /** @param {any} issue */
 function validateIssueSummary(issue) {
-  if (!issue || !Number.isSafeInteger(issue.number) || issue.number < 1 || typeof issue.title !== "string" || typeof issue.state !== "string") invalidResponse();
+  if (!issue || !Number.isSafeInteger(issue.number) || issue.number < 1 || typeof issue.title !== "string" || !["OPEN", "CLOSED"].includes(issue.state)) invalidResponse();
   return { number: issue.number, title: issue.title, url: validateUrl(issue.url), state: issue.state };
 }
 

@@ -486,10 +486,6 @@ async function loadGithubIssues() {
   }
 }
 
-function closeCreateDialog() {
-  closeDialog(elements.createDialog);
-}
-
 /** @param {unknown} error */
 function showAppError(error) {
   elements.appErrorMessage.textContent = `：${toUiError(error).message || "本地服务没有响应"}`;

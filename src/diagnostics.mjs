@@ -152,6 +152,7 @@ function issue(code, message, path, cause) {
     INVALID_MARKDOWN: "Repair front matter and the Problem section, then run doctor again.",
     EXTERNAL_MODIFIED: "Review the external content, then explicitly accept it with the accept command before further writes.",
     BROKEN_DEPENDENCY: "Restore the referenced requirement or correct the dependency text, then run doctor again.",
+    INVALID_REMOTE: "Restore a valid GitHub remote object with provider, number, HTTPS URL, state, and importedAt.",
   };
   return { code, message: detail, path, hint: hints[code] || "Review and repair the reported file, then run doctor again." };
 }

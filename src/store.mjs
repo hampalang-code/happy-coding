@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { formatRequirementId, isRequirementId, REQUIREMENT_FILE_PATTERN, requirementIdNumber } from "./requirement-id.mjs";
 import { isRequirementState, validateTransition } from "./lifecycle.mjs";
+import { isGithubRequirement } from "./github-mapping.mjs";
 
 /**
  * @typedef {object} Requirement
@@ -81,7 +82,7 @@ export class RequirementStore {
     await this.init();
 
     return this.withLock(async () => {
-      const existing = (await this.list({ includeArchived: true })).find((requirement) => requirement.remote?.provider === "github" && requirement.remote.number === issue.number);
+      const existing = (await this.list({ includeArchived: true })).find((requirement) => isGithubRequirement(requirement, issue.number));
       if (existing) return { requirement: existing, duplicate: true };
       const id = await this.nextId();
       const now = new Date().toISOString();
@@ -509,7 +510,7 @@ export function parseRequirement(source, expectedId) {
     const taskDrafts = parseStringList(fields.taskDrafts, "taskDrafts");
     const dependencies = parseStringList(fields.dependencies, "dependencies");
     const risks = parseStringList(fields.risks, "risks");
-    const remote = fields.remote === undefined ? null : JSON.parse(fields.remote);
+    const remote = fields.remote === undefined ? null : parseRemote(JSON.parse(fields.remote));
     if (id !== expectedId || !isRequirementState(state) || !Number.isSafeInteger(revision) || revision < 1) {
       throw new Error("Invalid requirement fields");
     }
@@ -539,6 +540,22 @@ export function parseRequirement(source, expectedId) {
 /** @param {string} id */
 function assertId(id) {
   if (!isRequirementId(id)) throw new DomainError("INVALID_ID", "Requirement ID must look like REQ-0001", 400);
+}
+
+/** @param {unknown} value @returns {Requirement["remote"]} */
+function parseRemote(value) {
+  try {
+    if (value === null) return null;
+    if (typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid remote");
+    const remote = /** @type {{provider: string, number: number, url: string, state: string, importedAt: string}} */ (value);
+    if (remote.provider !== "github" || !Number.isSafeInteger(remote.number) || remote.number < 1 || !["OPEN", "CLOSED"].includes(remote.state)) throw new Error("Invalid remote");
+    const url = new URL(remote.url);
+    if (url.protocol !== "https:") throw new Error("Invalid remote URL");
+    requiredText(remote.importedAt, "importedAt");
+    return { provider: "github", number: remote.number, url: url.toString(), state: remote.state, importedAt: remote.importedAt };
+  } catch {
+    throw new DomainError("INVALID_REMOTE", "Invalid GitHub remote metadata", 422);
+  }
 }
 
 /** @param {string | undefined} source @param {string} field */

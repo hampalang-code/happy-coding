@@ -23,18 +23,26 @@ if (mode === "invalid") {
   console.log("not-json");
   process.exit(0);
 }
+if (mode === "invalid-shape") {
+  console.log(JSON.stringify({ number: String(args[2] || "42") }));
+  process.exit(0);
+}
 const fixture = JSON.parse(await readFile(process.env.FAKE_GH_FIXTURE, "utf8"));
 if (args[0] === "issue" && args[1] === "list") {
   console.log(JSON.stringify(fixture.issues.map(({ number, title, url, state }) => ({ number, title, url, state }))));
   process.exit(0);
 }
 if (args[0] === "issue" && args[1] === "view") {
-  const issue = fixture.issues.find((item) => item.number === Number(args[2]));
+  const requested = Number(args[2]);
+  const issue = mode === "mismatch"
+    ? fixture.issues.find((item) => item.number !== requested)
+    : fixture.issues.find((item) => item.number === requested);
   if (!issue) {
     console.error("issue not found");
     process.exit(1);
   }
-  console.log(JSON.stringify(issue));
+  const response = mode === "invalid-state" ? { ...issue, state: "PENDING" } : issue;
+  console.log(JSON.stringify(response));
   process.exit(0);
 }
 console.error("unexpected gh arguments: " + args.join(" "));
