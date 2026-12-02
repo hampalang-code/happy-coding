@@ -4,6 +4,9 @@ import { fileURLToPath } from "node:url";
 import { DomainError, RequirementStore } from "./store.mjs";
 import { REQUIREMENT_ID_SOURCE } from "./requirement-id.mjs";
 import { availableActions } from "./lifecycle.mjs";
+import { RequirementWatcher } from "./change-watcher.mjs";
+import { analyzeRequirements } from "./diagnostics.mjs";
+import { RequirementIndex } from "./index.mjs";
 
 const requirementRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})$`);
 const eventsRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/events$`);
@@ -23,6 +26,22 @@ const publicFiles = {
 export async function startHttpServer(options = {}) {
   const cwd = options.cwd || process.cwd();
   const store = new RequirementStore(cwd);
+  const index = new RequirementIndex(cwd);
+  /** @type {Set<http.ServerResponse>} */
+  const liveClients = new Set();
+  let changeId = 0;
+  const watcher = new RequirementWatcher(cwd, async () => {
+    try {
+      await index.invalidate();
+    } catch (error) {
+      console.error(error);
+    }
+    changeId += 1;
+    for (const client of liveClients) {
+      client.write(`event: requirements.changed\ndata: ${JSON.stringify({ changeId })}\n\n`);
+    }
+  });
+  watcher.start();
 
   const server = http.createServer(async (request, response) => {
     try {
@@ -35,15 +54,45 @@ export async function startHttpServer(options = {}) {
         response.writeHead(204);
         return response.end();
       }
+      if (request.method === "GET" && url.pathname === "/api/events") {
+        response.writeHead(200, {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache",
+          connection: "keep-alive",
+        });
+        response.flushHeaders();
+        response.write(": connected\n\n");
+        liveClients.add(response);
+        request.on("close", () => liveClients.delete(response));
+        return;
+      }
       if (request.method === "GET" && url.pathname === "/api/health") {
         return send(response, 200, { status: "ok" });
       }
+      if (request.method === "GET" && url.pathname === "/api/diagnostics") {
+        const { diagnostics } = await analyzeRequirements(cwd);
+        const indexIssue = await index.cacheDiagnostic();
+        if (indexIssue) diagnostics.push(indexIssue);
+        return send(response, 200, { ok: diagnostics.length === 0, diagnostics });
+      }
       if (request.method === "GET" && url.pathname === "/api/requirements") {
-        return send(response, 200, { requirements: await store.list({ includeArchived: url.searchParams.get("includeArchived") === "true" }) });
+        return send(response, 200, {
+          requirements: await index.search({
+            query: url.searchParams.get("q") || "",
+            state: url.searchParams.get("state") || "",
+            includeArchived: url.searchParams.get("includeArchived") === "true",
+          }),
+        });
+      }
+      if (request.method === "POST" && url.pathname === "/api/reindex") {
+        const result = await index.rebuild();
+        return send(response, result.rebuilt ? 200 : 422, result);
       }
       if (request.method === "POST" && url.pathname === "/api/requirements") {
         const input = await readJson(request);
-        return send(response, 201, { requirement: await store.create(input) });
+        const requirement = await store.create(input);
+        await index.invalidate();
+        return send(response, 201, { requirement });
       }
       const match = url.pathname.match(requirementRoute);
       if (request.method === "GET" && match) {
@@ -52,7 +101,9 @@ export async function startHttpServer(options = {}) {
       }
       if (request.method === "PATCH" && match) {
         const input = await readJson(request);
-        return send(response, 200, { requirement: await store.update(match[1], input) });
+        const requirement = await store.update(match[1], input);
+        await index.invalidate();
+        return send(response, 200, { requirement });
       }
       const eventsMatch = url.pathname.match(eventsRoute);
       if (request.method === "GET" && eventsMatch) {
@@ -61,12 +112,16 @@ export async function startHttpServer(options = {}) {
       const transitionMatch = url.pathname.match(transitionRoute);
       if (request.method === "POST" && transitionMatch) {
         const input = await readJson(request);
-        return send(response, 200, { requirement: await store.transition(transitionMatch[1], input) });
+        const requirement = await store.transition(transitionMatch[1], input);
+        await index.invalidate();
+        return send(response, 200, { requirement });
       }
       const archiveMatch = url.pathname.match(archiveRoute);
       if (request.method === "POST" && archiveMatch) {
         const input = await readJson(request);
-        return send(response, 200, { requirement: await store.archive(archiveMatch[1], input) });
+        const requirement = await store.archive(archiveMatch[1], input);
+        await index.invalidate();
+        return send(response, 200, { requirement });
       }
       return send(response, 404, { error: { code: "NOT_FOUND", message: "Route not found" } });
     } catch (error) {
@@ -86,7 +141,16 @@ export async function startHttpServer(options = {}) {
   await listening;
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Server has no TCP address");
-  return { server, store, url: `http://127.0.0.1:${address.port}` };
+  return {
+    server,
+    store,
+    url: `http://127.0.0.1:${address.port}`,
+    close: () => {
+      watcher.close();
+      for (const client of liveClients) client.end();
+      liveClients.clear();
+    },
+  };
 }
 
 /** @param {http.IncomingMessage} request */

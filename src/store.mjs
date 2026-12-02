@@ -221,10 +221,15 @@ export class RequirementStore {
       if (errorCode(error) === "ENOENT") return [];
       throw error;
     }
-    const requirements = await Promise.all(files.map(async (file) => {
-      const source = await readFile(join(this.requirementsDir, file), "utf8");
-      return parseRequirement(source, file.slice(0, -3));
-    }));
+    const requirements = [];
+    for (const file of files) {
+      try {
+        const source = await readFile(join(this.requirementsDir, file), "utf8");
+        requirements.push(parseRequirement(source, file.slice(0, -3)));
+      } catch (error) {
+        if (!(error instanceof DomainError)) throw error;
+      }
+    }
     return requirements.filter((item) => options.includeArchived || item.state !== "archived").sort((a, b) => a.id.localeCompare(b.id));
   }
 
@@ -381,7 +386,7 @@ function serializeRequirement(requirement) {
  * @param {string} expectedId
  * @returns {Requirement}
  */
-function parseRequirement(source, expectedId) {
+export function parseRequirement(source, expectedId) {
   const match = source.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/);
   if (!match) throw new DomainError("INVALID_MARKDOWN", `${expectedId} has no valid front matter`, 422);
   /** @type {Record<string, string>} */

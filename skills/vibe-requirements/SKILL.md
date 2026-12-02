@@ -67,6 +67,24 @@ node src/cli.mjs show REQ-0001
 
 The default list excludes archived requirements. Successful data commands print JSON to stdout.
 
+## External edits and recovery
+
+Manual Markdown edits must increment the requirement's `revision` and update `updatedAt`; otherwise later writers cannot distinguish stale content by revision. The local service debounces valid changes and refreshes HTML through SSE. Never bypass schema validation or rewrite a damaged file just to make it parse.
+
+Run diagnostics before repairing invalid metadata, duplicate IDs, broken links, orphan events, or a corrupt derived index:
+
+```sh
+node src/cli.mjs doctor
+```
+
+Each diagnostic contains a relative path and repair guidance. After manual repair, verify the facts and explicitly rebuild the derived cache:
+
+```sh
+node src/cli.mjs reindex
+```
+
+Cache deletion or corruption never destroys the Markdown/JSONL facts. Do not treat a successful reindex as approval of unresolved factual errors.
+
 ## Open the HTML workbench
 
 ```sh

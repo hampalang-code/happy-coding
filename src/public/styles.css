@@ -87,6 +87,12 @@ h3 { font: 600 16px/1.35 var(--font-display); }
 .app-error { margin: 16px 24px 0; padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; gap: 16px; border: 1px solid var(--danger); border-radius: 12px; background: var(--surface-strong); }
 .app-error strong { display: block; }
 .app-error span { color: var(--muted); }
+.diagnostics-panel { margin: 16px 24px 0; padding: 14px 16px; border: 1px solid var(--warning); border-radius: 12px; background: var(--surface-strong); }
+.diagnostics-panel summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+.diagnostics-panel ul { display: grid; gap: 12px; padding-left: 20px; }
+.diagnostics-panel li { overflow-wrap: anywhere; }
+.diagnostics-panel li p { margin: 4px 0; color: var(--muted); }
+.diagnostics-panel code { color: var(--fg); font-family: var(--font-mono); }
 
 .workbench { display: grid; grid-template-columns: minmax(240px, 0.82fr) minmax(380px, 1.5fr) minmax(260px, 0.95fr); gap: 16px; padding: 20px 24px 24px; }
 .panel { min-width: 0; height: calc(100vh - 136px); min-height: 540px; overflow: auto; padding: 20px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); backdrop-filter: blur(22px); }
@@ -197,7 +203,7 @@ input:hover, textarea:hover { border-color: var(--muted); }
   .detail-actions { justify-content: flex-start; }
   .clarification-grid { grid-template-columns: 1fr; }
   .event-list { grid-template-columns: 1fr; }
-  .app-error { margin: 12px 12px 0; align-items: flex-start; }
+  .app-error, .diagnostics-panel { margin: 12px 12px 0; align-items: flex-start; }
   .create-dialog { padding: 18px; }
 }
 

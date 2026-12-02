@@ -39,6 +39,14 @@
     <button class="button secondary" id="retry" type="button">重新连接</button>
   </div>
 
+  <section class="diagnostics-panel" id="diagnostics-panel" data-od-id="diagnostics" hidden>
+    <details>
+      <summary id="diagnostics-summary">检测到事实源问题</summary>
+      <ul id="diagnostics-list"></ul>
+      <button class="button secondary" id="reindex" type="button">重新校验并重建索引</button>
+    </details>
+  </section>
+
   <main class="workbench">
     <aside class="panel queue-panel" aria-labelledby="queue-title" data-od-id="requirement-queue">
       <div class="panel-heading">

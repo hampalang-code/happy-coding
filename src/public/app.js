@@ -30,15 +30,20 @@
  *
  * @typedef {{canArchive: boolean, transitions: TransitionAction[]}} RequirementActions
  *
+ * @typedef {{code: string, message: string, path: string, hint: string}} Diagnostic
+ *
  * @typedef {Error & {code?: string}} UiError
  */
 
-/** @type {{requirements: Requirement[], selected: Requirement | null, events: RequirementEvent[], actions: RequirementActions}} */
+/** @type {{requirements: Requirement[], selected: Requirement | null, events: RequirementEvent[], actions: RequirementActions, diagnostics: Diagnostic[], editing: boolean, editBaseRevision: number}} */
 const state = {
   requirements: [],
   selected: null,
   events: [],
   actions: { canArchive: false, transitions: [] },
+  diagnostics: [],
+  editing: false,
+  editBaseRevision: 0,
 };
 
 const elements = {
@@ -69,6 +74,9 @@ const elements = {
   archiveRequirement: query("#archive-requirement", HTMLButtonElement),
   readyMissing: query("#ready-missing", HTMLElement),
   transitionActions: query("#transition-actions", HTMLDivElement),
+  diagnosticsPanel: query("#diagnostics-panel", HTMLElement),
+  diagnosticsSummary: query("#diagnostics-summary", HTMLElement),
+  diagnosticsList: query("#diagnostics-list", HTMLUListElement),
   readyDialog: query("#ready-dialog", HTMLDialogElement),
   archiveDialog: query("#archive-dialog", HTMLDialogElement),
   confirmReady: query("#confirm-ready", HTMLButtonElement),
@@ -118,8 +126,13 @@ async function refresh(selectId = state.selected?.id) {
   elements.appError.hidden = true;
   elements.queueLoading.hidden = false;
   try {
-    const { requirements } = await request("/api/requirements");
+    const [{ requirements }, { diagnostics }] = await Promise.all([
+      request("/api/requirements"),
+      request("/api/diagnostics"),
+    ]);
     state.requirements = requirements;
+    state.diagnostics = diagnostics;
+    renderDiagnostics();
     const selectedId = state.requirements.some((item) => item.id === selectId) ? selectId : state.requirements[0]?.id;
     renderQueue();
     if (selectedId) await selectRequirement(selectedId);
@@ -139,6 +152,10 @@ async function refresh(selectId = state.selected?.id) {
 
 /** @param {string} id */
 async function selectRequirement(id) {
+  if (state.editing && state.selected && state.selected.id !== id) {
+    showToast("请先保存或取消当前编辑，再切换需求");
+    return;
+  }
   try {
     const [{ requirement, actions }, { events }] = await Promise.all([
       request(`/api/requirements/${id}`),
@@ -152,6 +169,25 @@ async function selectRequirement(id) {
     renderEvents();
   } catch (error) {
     showAppError(error);
+  }
+}
+
+function renderDiagnostics() {
+  elements.diagnosticsPanel.hidden = state.diagnostics.length === 0;
+  elements.diagnosticsSummary.textContent = `检测到 ${state.diagnostics.length} 个事实源问题`;
+  elements.diagnosticsList.replaceChildren();
+  for (const diagnostic of state.diagnostics) {
+    const item = document.createElement("li");
+    const code = document.createElement("code");
+    code.textContent = diagnostic.code;
+    const message = document.createElement("p");
+    message.textContent = diagnostic.message;
+    const path = document.createElement("p");
+    path.textContent = diagnostic.path;
+    const hint = document.createElement("p");
+    hint.textContent = diagnostic.hint;
+    item.append(code, message, path, hint);
+    elements.diagnosticsList.append(item);
   }
 }
 
@@ -205,8 +241,10 @@ function renderDetail() {
   elements.detailRevision.textContent = String(requirement.revision);
   elements.detailCreated.textContent = formatTime(requirement.createdAt);
   elements.detailUpdated.textContent = formatTime(requirement.updatedAt);
-  elements.editForm.hidden = true;
-  elements.editError.hidden = true;
+  if (!state.editing) {
+    elements.editForm.hidden = true;
+    elements.editError.hidden = true;
+  }
   renderClarificationFields();
   renderLifecycleActions();
 }
@@ -432,6 +470,19 @@ for (const dialog of [elements.createDialog, elements.readyDialog, elements.arch
   });
 }
 query("#retry", HTMLElement).addEventListener("click", () => refresh());
+query("#reindex", HTMLElement).addEventListener("click", async (event) => {
+  const button = /** @type {HTMLButtonElement} */ (event.currentTarget);
+  button.disabled = true;
+  try {
+    await request("/api/reindex", { method: "POST", body: "{}" });
+    await refresh();
+    showToast("已从事实源重建派生索引");
+  } catch (error) {
+    showAppError(error);
+  } finally {
+    button.disabled = false;
+  }
+});
 
 elements.createForm.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -459,6 +510,8 @@ elements.createForm.addEventListener("submit", async (event) => {
 
 query("#edit-requirement", HTMLElement).addEventListener("click", () => {
   if (!state.selected) return;
+  state.editing = true;
+  state.editBaseRevision = state.selected.revision;
   query("#edit-title", HTMLInputElement).value = state.selected.title;
   query("#edit-problem", HTMLTextAreaElement).value = state.selected.problem;
   for (const field of /** @type {const} */ (["acceptanceCriteria", "nonGoals", "taskDrafts", "dependencies", "risks"])) {
@@ -470,6 +523,8 @@ query("#edit-requirement", HTMLElement).addEventListener("click", () => {
 });
 
 query("#cancel-edit", HTMLElement).addEventListener("click", () => {
+  state.editing = false;
+  state.editBaseRevision = 0;
   elements.editForm.hidden = true;
 });
 
@@ -510,11 +565,13 @@ elements.editForm.addEventListener("submit", async (event) => {
         taskDrafts: formLines(form, "taskDrafts"),
         dependencies: formLines(form, "dependencies"),
         risks: formLines(form, "risks"),
-        expectedRevision: state.selected.revision,
+        expectedRevision: state.editBaseRevision,
         actor: "user",
         reason: "HTML 工作台修订",
       }),
     });
+    state.editing = false;
+    state.editBaseRevision = 0;
     await refresh(requirement.id);
     showToast(`已保存修订 ${requirement.revision}`);
   } catch (error) {
@@ -530,3 +587,15 @@ elements.editForm.addEventListener("submit", async (event) => {
 });
 
 refresh();
+startLiveSync();
+
+function startLiveSync() {
+  const events = new EventSource("/api/events");
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let refreshTimer;
+  events.addEventListener("requirements.changed", () => {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => refresh(), 100);
+  });
+  window.addEventListener("beforeunload", () => events.close());
+}

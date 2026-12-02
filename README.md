@@ -2,7 +2,7 @@
 
 一个本地优先的需求管理骨架：Node.js 公开 API、CLI、Agent Skill 和 HTML 三栏工作台共享同一份 Markdown/YAML 事实源与 JSONL 事件历史。
 
-当前实现对应 GitHub Issues #2 和 #3：支持创建、列表、查看和编辑需求，补齐验收标准、非目标、任务草案、依赖与风险，沿 `inbox → triaged → clarified → planned → ready` 推进，并由用户确认 `ready` 或归档。后续执行状态、证据采集、反馈分类和 GitHub 同步由后续工单交付。
+当前实现对应 GitHub Issues #2、#3 和 #8：支持创建、列表、搜索、查看和编辑需求，补齐澄清字段并经过人工 `ready` 门；支持归档、外部 Markdown 编辑去抖检测与 SSE 实时刷新、事实源诊断，以及派生索引删除/损坏后的重建。后续执行状态、证据采集、反馈分类和 GitHub 同步由后续工单交付。
 
 ## 运行
 
@@ -35,6 +35,13 @@ node src/cli.mjs transition REQ-0001 triaged --revision 2 --actor agent --reason
 node src/cli.mjs transition REQ-0001 ready --revision 5 --actor user --confirm --reason "字段完整"
 node src/cli.mjs archive REQ-0001 --revision 6 --actor user --reason "不再执行"
 node src/cli.mjs list --all
+```
+
+外部 Markdown 编辑必须递增 `revision` 并更新 `updatedAt`。服务会去抖检测变化并通过 SSE 刷新 HTML。遇到非法元数据、重复 ID、断裂关联、孤儿记录或缓存损坏时，先查看诊断与修复指引，再显式重建索引：
+
+```sh
+node src/cli.mjs doctor
+node src/cli.mjs reindex
 ```
 
 ## 验证
