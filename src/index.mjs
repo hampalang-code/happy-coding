@@ -59,21 +59,6 @@ export class RequirementIndex {
     }
   }
 
-  async cacheDiagnostic() {
-    try {
-      JSON.parse(await readFile(this.cachePath, "utf8"));
-      return null;
-    } catch (error) {
-      if (errorCode(error) === "ENOENT") return null;
-      return {
-        code: "INDEX_CORRUPT",
-        message: "Derived requirement index is unreadable or invalid",
-        path: ".requirements/.cache/index.json",
-        hint: "Run reindex to rebuild the derived cache from Markdown and JSONL facts.",
-      };
-    }
-  }
-
   async invalidate() {
     await rm(this.cachePath, { force: true });
   }

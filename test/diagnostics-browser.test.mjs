@@ -39,7 +39,7 @@ test("HTML 展示可恢复诊断，并在外部修订时保留编辑输入与提
   await page.getByRole("button", { name: "编辑需求", exact: true }).click();
   const editForm = page.getByRole("form", { name: "编辑需求", exact: true });
   await editForm.getByLabel("需求标题").fill("浏览器尚未合并的输入");
-  await writeFile(validPath, validSource.replace('title: "有效需求"', 'title: "外部新标题"').replace("revision: 1", "revision: 2").replace("# 有效需求", "# 外部新标题"), "utf8");
+  await writeFile(validPath, validSource.replace('title: "有效需求"', 'title: "外部新标题"').replace("revision: 1", "revision: 2").replace(/updatedAt: ".*"/, 'updatedAt: "2026-01-02T00:00:00.000Z"').replace("# 有效需求", "# 外部新标题"), "utf8");
   await page.getByRole("heading", { name: "外部新标题", exact: true }).waitFor();
   assert.equal(await editForm.getByLabel("需求标题").inputValue(), "浏览器尚未合并的输入");
   await editForm.getByRole("button", { name: "保存修改", exact: true }).click();

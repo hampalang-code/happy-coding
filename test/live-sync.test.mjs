@@ -26,6 +26,7 @@ test("外部合法 Markdown 编辑经去抖后实时刷新当前队列和详情"
   const edited = source
     .replace('title: "初始标题"', 'title: "外部修订标题"')
     .replace("revision: 1", "revision: 2")
+    .replace(/updatedAt: ".*"/, 'updatedAt: "2026-01-02T00:00:00.000Z"')
     .replace("# 初始标题", "# 外部修订标题");
   await writeFile(requirementPath, edited, "utf8");
 

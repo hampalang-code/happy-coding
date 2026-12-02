@@ -5,13 +5,14 @@ import { DomainError, RequirementStore } from "./store.mjs";
 import { REQUIREMENT_ID_SOURCE } from "./requirement-id.mjs";
 import { availableActions } from "./lifecycle.mjs";
 import { RequirementWatcher } from "./change-watcher.mjs";
-import { analyzeRequirements } from "./diagnostics.mjs";
+import { diagnoseWorkspace } from "./diagnostics.mjs";
 import { RequirementIndex } from "./index.mjs";
 
 const requirementRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})$`);
 const eventsRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/events$`);
 const transitionRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/transitions$`);
 const archiveRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/archive$`);
+const acceptRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/accept$`);
 
 /** @type {Record<string, [string, string]>} */
 const publicFiles = {
@@ -31,14 +32,17 @@ export async function startHttpServer(options = {}) {
   const liveClients = new Set();
   let changeId = 0;
   const watcher = new RequirementWatcher(cwd, async () => {
+    let ok = false;
     try {
+      const report = await diagnoseWorkspace(cwd);
+      ok = report.ok;
       await index.invalidate();
     } catch (error) {
       console.error(error);
     }
     changeId += 1;
     for (const client of liveClients) {
-      client.write(`event: requirements.changed\ndata: ${JSON.stringify({ changeId })}\n\n`);
+      client.write(`event: requirements.changed\ndata: ${JSON.stringify({ changeId, ok })}\n\n`);
     }
   });
   watcher.start();
@@ -70,10 +74,8 @@ export async function startHttpServer(options = {}) {
         return send(response, 200, { status: "ok" });
       }
       if (request.method === "GET" && url.pathname === "/api/diagnostics") {
-        const { diagnostics } = await analyzeRequirements(cwd);
-        const indexIssue = await index.cacheDiagnostic();
-        if (indexIssue) diagnostics.push(indexIssue);
-        return send(response, 200, { ok: diagnostics.length === 0, diagnostics });
+        const report = await diagnoseWorkspace(cwd);
+        return send(response, 200, { ok: report.ok, diagnostics: report.diagnostics });
       }
       if (request.method === "GET" && url.pathname === "/api/requirements") {
         return send(response, 200, {
@@ -120,6 +122,13 @@ export async function startHttpServer(options = {}) {
       if (request.method === "POST" && archiveMatch) {
         const input = await readJson(request);
         const requirement = await store.archive(archiveMatch[1], input);
+        await index.invalidate();
+        return send(response, 200, { requirement });
+      }
+      const acceptMatch = url.pathname.match(acceptRoute);
+      if (request.method === "POST" && acceptMatch) {
+        const input = await readJson(request);
+        const requirement = await store.acknowledge(acceptMatch[1], input);
         await index.invalidate();
         return send(response, 200, { requirement });
       }

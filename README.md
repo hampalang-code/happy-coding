@@ -44,6 +44,12 @@ node src/cli.mjs doctor
 node src/cli.mjs reindex
 ```
 
+若诊断为 `EXTERNAL_MODIFIED`，用户审阅后必须显式接受外部版本，才能继续写入；`reindex` 不能代替这次确认：
+
+```sh
+node src/cli.mjs accept REQ-0001 --revision 1 --actor user --reason "已审阅并接受外部修改"
+```
+
 ## 验证
 
 ```sh

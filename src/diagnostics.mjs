@@ -54,7 +54,11 @@ export async function analyzeRequirements(cwd) {
       continue;
     }
     try {
-      requirements.push(parseRequirement(source, expectedId));
+      const requirement = parseRequirement(source, expectedId);
+      requirements.push(requirement);
+      if (requirement.externalModified) {
+        diagnostics.push(issue("EXTERNAL_MODIFIED", `${expectedId} content changed without a matching content hash`, path));
+      }
     } catch (error) {
       diagnostics.push(issue(error instanceof DomainError ? error.code : "INVALID_MARKDOWN", error instanceof Error ? error.message : String(error), path));
     }
@@ -63,6 +67,16 @@ export async function analyzeRequirements(cwd) {
   for (const [id, duplicates] of idFiles) {
     if (duplicates.length > 1) {
       diagnostics.push(issue("DUPLICATE_ID", `${id} appears in ${duplicates.join(", ")}`, `.requirements/requirements/${duplicates[0]}`));
+    }
+  }
+
+  for (const requirement of requirements) {
+    for (const dependency of requirement.dependencies) {
+      for (const reference of dependency.match(/REQ-\d{4}/g) || []) {
+        if (!knownIds.has(reference)) {
+          diagnostics.push(issue("BROKEN_DEPENDENCY", `${requirement.id} depends on missing ${reference}`, `.requirements/requirements/${requirement.id}.md`));
+        }
+      }
     }
   }
 
@@ -94,6 +108,19 @@ export async function analyzeRequirements(cwd) {
   return { requirements, diagnostics };
 }
 
+/** @param {string} cwd */
+export async function diagnoseWorkspace(cwd) {
+  const result = await analyzeRequirements(cwd);
+  try {
+    JSON.parse(await readFile(join(cwd, ".requirements", ".cache", "index.json"), "utf8"));
+  } catch (error) {
+    if (!(typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")) {
+      result.diagnostics.push(issue("INDEX_CORRUPT", "Derived requirement index is unreadable or invalid", ".requirements/.cache/index.json"));
+    }
+  }
+  return { ...result, ok: result.diagnostics.length === 0 };
+}
+
 /** @param {string} directory @param {RegExp} pattern */
 async function listFiles(directory, pattern) {
   try {
@@ -123,6 +150,8 @@ function issue(code, message, path, cause) {
     INVALID_EVENTS: "Repair the invalid JSONL line or restore the event file from a known-good copy.",
     UNREADABLE_FILE: "Check file permissions and retry; do not replace the file with guessed content.",
     INVALID_MARKDOWN: "Repair front matter and the Problem section, then run doctor again.",
+    EXTERNAL_MODIFIED: "Review the external content, then explicitly accept it with the accept command before further writes.",
+    BROKEN_DEPENDENCY: "Restore the referenced requirement or correct the dependency text, then run doctor again.",
   };
   return { code, message: detail, path, hint: hints[code] || "Review and repair the reported file, then run doctor again." };
 }

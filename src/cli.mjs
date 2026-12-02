@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { RequirementStore } from "./store.mjs";
 import { startHttpServer } from "./server.mjs";
-import { analyzeRequirements } from "./diagnostics.mjs";
+import { diagnoseWorkspace } from "./diagnostics.mjs";
 import { RequirementIndex } from "./index.mjs";
 
 const [command = "help", ...args] = process.argv.slice(2);
@@ -51,12 +51,16 @@ try {
       confirmed: args.includes("--confirm"),
     }), null, 2));
   } else if (command === "doctor") {
-    const { diagnostics } = await analyzeRequirements(process.cwd());
-    const indexIssue = await new RequirementIndex(process.cwd()).cacheDiagnostic();
-    if (indexIssue) diagnostics.push(indexIssue);
-    console.log(JSON.stringify({ ok: diagnostics.length === 0, diagnostics }, null, 2));
+    const report = await diagnoseWorkspace(process.cwd());
+    console.log(JSON.stringify({ ok: report.ok, diagnostics: report.diagnostics }, null, 2));
   } else if (command === "reindex") {
     console.log(JSON.stringify(await new RequirementIndex(process.cwd()).rebuild(), null, 2));
+  } else if (command === "accept") {
+    console.log(JSON.stringify(await store.acknowledge(args[0] || "", {
+      expectedRevision: Number(option(args, "--revision")),
+      actor: optionalOption(args, "--actor"),
+      reason: optionalOption(args, "--reason"),
+    }), null, 2));
   } else if (command === "archive") {
     console.log(JSON.stringify(await store.archive(args[0] || "", {
       expectedRevision: Number(option(args, "--revision")),
@@ -64,7 +68,7 @@ try {
       reason: optionalOption(args, "--reason"),
     }), null, 2));
   } else {
-    console.log("Commands: create --title <title> --problem <problem> | list [--all] | show <id> | update <id> [fields] --revision <number> | transition <id> <state> --revision <number> [--actor <actor>] [--confirm] [--reason <reason>] | archive <id> --revision <number> --actor user [--reason <reason>] | doctor | reindex | serve [--port <port>]");
+    console.log("Commands: create --title <title> --problem <problem> | list [--all] | show <id> | update <id> [fields] --revision <number> | transition <id> <state> --revision <number> [--actor <actor>] [--confirm] [--reason <reason>] | accept <id> --revision <number> --actor user [--reason <reason>] | archive <id> --revision <number> --actor user [--reason <reason>] | doctor | reindex | serve [--port <port>]");
   }
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));

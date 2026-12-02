@@ -83,7 +83,13 @@ Each diagnostic contains a relative path and repair guidance. After manual repai
 node src/cli.mjs reindex
 ```
 
-Cache deletion or corruption never destroys the Markdown/JSONL facts. Do not treat a successful reindex as approval of unresolved factual errors.
+Cache deletion or corruption never destroys the Markdown/JSONL facts. Do not treat a successful reindex as approval of unresolved factual errors. When diagnostics reports `EXTERNAL_MODIFIED`, review the current content and ask the user to explicitly accept it before any further write:
+
+```sh
+node src/cli.mjs accept REQ-0001 --revision 1 --actor user --reason "Reviewed and accepted external edits"
+```
+
+Accepting records a new revision and matching content hash; it is not the same as reindexing and must never be performed by the agent on the user's behalf.
 
 ## Open the HTML workbench
 

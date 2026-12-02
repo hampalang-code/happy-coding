@@ -11,6 +11,7 @@
  * @property {string[]} risks
  * @property {number} revision
  * @property {string} createdAt
+ * @property {boolean} [externalModified]
  * @property {string} updatedAt
  *
  * @typedef {object} RequirementEvent
@@ -28,7 +29,7 @@
  * @property {boolean} requiresReason
  * @property {string[]} missingFields
  *
- * @typedef {{canArchive: boolean, transitions: TransitionAction[]}} RequirementActions
+ * @typedef {{canArchive: boolean, canAcceptExternal: boolean, transitions: TransitionAction[]}} RequirementActions
  *
  * @typedef {{code: string, message: string, path: string, hint: string}} Diagnostic
  *
@@ -40,7 +41,7 @@ const state = {
   requirements: [],
   selected: null,
   events: [],
-  actions: { canArchive: false, transitions: [] },
+  actions: { canArchive: false, canAcceptExternal: false, transitions: [] },
   diagnostics: [],
   editing: false,
   editBaseRevision: 0,
@@ -72,6 +73,7 @@ const elements = {
   editError: query("#edit-error", HTMLElement),
   saveEdit: query("#save-edit", HTMLButtonElement),
   archiveRequirement: query("#archive-requirement", HTMLButtonElement),
+  acceptExternal: query("#accept-external", HTMLButtonElement),
   readyMissing: query("#ready-missing", HTMLElement),
   transitionActions: query("#transition-actions", HTMLDivElement),
   diagnosticsPanel: query("#diagnostics-panel", HTMLElement),
@@ -139,7 +141,7 @@ async function refresh(selectId = state.selected?.id) {
     else {
       state.selected = null;
       state.events = [];
-      state.actions = { canArchive: false, transitions: [] };
+      state.actions = { canArchive: false, canAcceptExternal: false, transitions: [] };
       renderDetail();
       renderEvents();
     }
@@ -281,6 +283,7 @@ function renderClarificationFields() {
 
 function renderLifecycleActions() {
   elements.archiveRequirement.hidden = !state.actions.canArchive;
+  elements.acceptExternal.hidden = !state.actions.canAcceptExternal;
   elements.transitionActions.replaceChildren();
   const readyAction = state.actions.transitions.find((action) => action.to === "ready");
   elements.readyMissing.hidden = !readyAction;
@@ -531,6 +534,22 @@ query("#cancel-edit", HTMLElement).addEventListener("click", () => {
 elements.archiveRequirement.addEventListener("click", () => {
   showDialog(elements.archiveDialog);
   query("#archive-reason", HTMLTextAreaElement).focus();
+});
+elements.acceptExternal.addEventListener("click", async () => {
+  if (!state.selected) return;
+  elements.acceptExternal.disabled = true;
+  try {
+    const { requirement } = await request(`/api/requirements/${state.selected.id}/accept`, {
+      method: "POST",
+      body: JSON.stringify({ expectedRevision: state.selected.revision, actor: "user", reason: "已审阅并接受外部修订" }),
+    });
+    await refresh(requirement.id);
+    showToast(`已接受外部内容，当前修订 ${requirement.revision}`);
+  } catch (error) {
+    showAppError(error);
+  } finally {
+    elements.acceptExternal.disabled = false;
+  }
 });
 query("#cancel-ready", HTMLElement).addEventListener("click", () => closeDialog(elements.readyDialog));
 query("#cancel-archive", HTMLElement).addEventListener("click", () => closeDialog(elements.archiveDialog));

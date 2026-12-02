@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { open, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -19,6 +19,8 @@ import { isRequirementState, validateTransition } from "./lifecycle.mjs";
  * @property {number} revision
  * @property {string} createdAt
  * @property {string} updatedAt
+ * @property {string} [sourceHash]
+ * @property {boolean} [externalModified]
  */
 
 export class DomainError extends Error {
@@ -111,13 +113,17 @@ export class RequirementStore {
    * @param {string} id
    * @param {number} expectedRevision
    * @param {(current: Requirement) => {requirement: Requirement, event: {requirementId: string} & Record<string, unknown>}} mutation
+   * @param {{acceptExternal?: boolean}} [options]
    * @returns {Promise<Requirement>}
    */
-  async mutate(id, expectedRevision, mutation) {
+  async mutate(id, expectedRevision, mutation, options = {}) {
     await this.init();
     return this.withLock(async () => {
       const current = await this.get(id);
       const previousSource = await readFile(this.requirementPath(id), "utf8");
+      if (current.externalModified && !options.acceptExternal) {
+        throw new DomainError("REVISION_CONFLICT", "Requirement content changed outside the tracked revision", 409, { requirement: current });
+      }
       if (!Number.isSafeInteger(expectedRevision)) throw new DomainError("VALIDATION_ERROR", "expectedRevision is required", 400);
       if (expectedRevision !== current.revision) {
         throw new DomainError("REVISION_CONFLICT", "Requirement has changed since it was read", 409, { requirement: current });
@@ -158,6 +164,31 @@ export class RequirementStore {
       };
       return { requirement, event };
     });
+  }
+
+  /**
+   * @param {string} id
+   * @param {{expectedRevision: number, actor?: string, reason?: string}} input
+   */
+  async acknowledge(id, input) {
+    return this.mutate(id, input.expectedRevision, (current) => {
+      if (input.actor !== "user") throw new DomainError("APPROVAL_REQUIRED", "Accepting external changes requires a user", 403);
+      const reason = input.reason || "";
+      if (typeof reason !== "string") throw new DomainError("VALIDATION_ERROR", "reason must be a string", 400);
+      const now = new Date().toISOString();
+      const requirement = { ...current, externalModified: false, revision: current.revision + 1, updatedAt: now };
+      const event = {
+        eventId: randomUUID(),
+        type: "requirement.external-accepted",
+        requirementId: id,
+        revision: requirement.revision,
+        actor: "user",
+        reason,
+        at: now,
+        data: { from: current.state },
+      };
+      return { requirement, event };
+    }, { acceptExternal: true });
   }
 
   /**
@@ -292,6 +323,7 @@ export class RequirementStore {
    * @param {string | null} previousRequirement
    */
   async commit(requirement, event, previousRequirement) {
+    requirement.sourceHash = computeRequirementHash(requirement);
     const requirementPath = this.requirementPath(requirement.id);
     const eventsPath = this.eventsPath(requirement.id);
     let previousEvents = "";
@@ -362,6 +394,7 @@ function serializeRequirement(requirement) {
     `id: ${requirement.id}`,
     `title: ${JSON.stringify(requirement.title)}`,
     `state: ${requirement.state}`,
+    ...(requirement.sourceHash ? [`contentHash: ${requirement.sourceHash}`] : []),
     `acceptanceCriteria: ${JSON.stringify(requirement.acceptanceCriteria)}`,
     `nonGoals: ${JSON.stringify(requirement.nonGoals)}`,
     `taskDrafts: ${JSON.stringify(requirement.taskDrafts)}`,
@@ -381,6 +414,16 @@ function serializeRequirement(requirement) {
   ].join("\n");
 }
 
+/** @param {Requirement} requirement */
+function computeRequirementHash(requirement) {
+  return hashSource(serializeRequirement({ ...requirement, sourceHash: undefined }));
+}
+
+/** @param {string} source */
+function hashSource(source) {
+  return createHash("sha256").update(source).digest("hex");
+}
+
 /**
  * @param {string} source
  * @param {string} expectedId
@@ -389,6 +432,10 @@ function serializeRequirement(requirement) {
 export function parseRequirement(source, expectedId) {
   const match = source.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/);
   if (!match) throw new DomainError("INVALID_MARKDOWN", `${expectedId} has no valid front matter`, 422);
+  const storedHash = source.match(/^contentHash:\s*(\S+)\s*$/m)?.[1];
+  const canonicalSource = source.replace(/^contentHash:.*\r?\n/m, "");
+  const sourceHash = hashSource(canonicalSource);
+  const externalModified = Boolean(storedHash && storedHash !== sourceHash);
   /** @type {Record<string, string>} */
   const fields = {};
   for (const line of match[1].split(/\r?\n/)) {
@@ -427,6 +474,8 @@ export function parseRequirement(source, expectedId) {
       revision,
       createdAt: requiredText(createdAt, "createdAt"),
       updatedAt: requiredText(updatedAt, "updatedAt"),
+      sourceHash,
+      externalModified,
     };
   } catch (error) {
     if (error instanceof DomainError) throw error;

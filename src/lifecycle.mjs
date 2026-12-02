@@ -58,7 +58,7 @@ export function availableActions(requirement) {
   if (backward[requirement.state]) {
     transitions.push({ to: backward[requirement.state], kind: "backward", requiresConfirmation: false, requiresReason: true, missingFields: [] });
   }
-  return { canArchive: requirement.state !== "archived", transitions };
+  return { canArchive: requirement.state !== "archived", canAcceptExternal: requirement.externalModified === true, transitions };
 }
 
 /**
