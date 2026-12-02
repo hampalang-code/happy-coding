@@ -17,6 +17,8 @@ const forward = {
   triaged: "clarified",
   clarified: "planned",
   planned: "ready",
+  ready: "assigned",
+  assigned: "in-progress",
 };
 
 /** @type {Record<string, string>} */
@@ -25,6 +27,8 @@ const backward = {
   clarified: "triaged",
   planned: "clarified",
   ready: "planned",
+  assigned: "ready",
+  "in-progress": "assigned",
 };
 
 /** @param {string} state */
@@ -43,10 +47,17 @@ export function transitionKind(from, to) {
   return null;
 }
 
+/** @param {import("./store.mjs").Requirement} requirement @param {string} to */
+function meetsTransitionPrerequisites(requirement, to) {
+  if (to === "assigned") return requirement.tasks.length > 0 && requirement.tasks.every((task) => task.assignee.trim().length > 0);
+  if (to === "in-progress") return requirement.tasks.some((task) => task.state === "doing");
+  return true;
+}
+
 /** @param {import("./store.mjs").Requirement} requirement */
 export function availableActions(requirement) {
   const transitions = [];
-  if (forward[requirement.state]) {
+  if (forward[requirement.state] && meetsTransitionPrerequisites(requirement, forward[requirement.state])) {
     transitions.push({
       to: forward[requirement.state],
       kind: "forward",
@@ -80,6 +91,12 @@ export function validateTransition(requirement, input) {
     }
     const missing = missingReadyFields(requirement);
     if (missing.length) return { code: "MISSING_READY_FIELDS", message: "Requirement is not ready", status: 422, details: { missing } };
+  }
+  if (input.to === "assigned" && !meetsTransitionPrerequisites(requirement, "assigned")) {
+    return { code: "TASKS_UNASSIGNED", message: "Every task must have an assignee before entering assigned", status: 422 };
+  }
+  if (input.to === "in-progress" && !meetsTransitionPrerequisites(requirement, "in-progress")) {
+    return { code: "NO_DOING_TASK", message: "At least one task must be doing before entering in-progress", status: 409 };
   }
   return null;
 }

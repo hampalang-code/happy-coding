@@ -30,7 +30,7 @@ test("用户在真实 HTML 工作台创建、编辑需求并查看活动", { tim
   await createDialog.getByLabel("问题陈述").fill("发布结果散落在对话里，无法从需求回到验证证据。");
   await createDialog.getByRole("button", { name: "创建需求", exact: true }).click();
 
-  await page.locator('[data-requirement-id="REQ-0001"]').waitFor();
+  await page.locator('#requirement-list [data-requirement-id="REQ-0001"]').waitFor();
   await page.getByRole("heading", { name: "追踪发布证据", exact: true }).waitFor();
   await page.locator("#detail-problem").waitFor();
   assert.equal(await page.locator("#detail-problem").textContent(), "发布结果散落在对话里，无法从需求回到验证证据。");

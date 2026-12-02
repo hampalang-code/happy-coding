@@ -4,6 +4,7 @@ import { startHttpServer } from "./server.mjs";
 import { diagnoseWorkspace } from "./diagnostics.mjs";
 import { RequirementIndex } from "./index.mjs";
 import { GithubImporter } from "./github.mjs";
+import { nextRequirements } from "./follow-up.mjs";
 
 const [command = "help", ...args] = process.argv.slice(2);
 const store = new RequirementStore(process.cwd());
@@ -38,10 +39,41 @@ try {
     const taskDrafts = listOption(args, "--task");
     const dependencies = listOption(args, "--dependency");
     const risks = listOption(args, "--risk");
+    const labels = listOption(args, "--label");
     const expectedRevision = Number(option(args, "--revision"));
     const reason = optionalOption(args, "--reason");
     const actor = optionalOption(args, "--actor");
-    console.log(JSON.stringify(await store.update(args[0] || "", { title, problem, acceptanceCriteria, nonGoals, taskDrafts, dependencies, risks, expectedRevision, reason, actor }), null, 2));
+    console.log(JSON.stringify(await store.update(args[0] || "", { title, problem, acceptanceCriteria, nonGoals, taskDrafts, dependencies, risks, labels, expectedRevision, reason, actor }), null, 2));
+  } else if (command === "materialize") {
+    console.log(JSON.stringify(await store.materializeTasks(args[0] || "", {
+      expectedRevision: Number(option(args, "--revision")),
+      actor: optionalOption(args, "--actor") || "agent",
+      assignee: option(args, "--assignee"),
+    }), null, 2));
+  } else if (command === "task" && args[0] === "add") {
+    console.log(JSON.stringify(await store.createTask(args[1] || "", {
+      title: option(args, "--title"),
+      assignee: optionalOption(args, "--assignee"),
+      expectedRevision: Number(option(args, "--revision")),
+      actor: optionalOption(args, "--actor"),
+      reason: optionalOption(args, "--reason"),
+    }), null, 2));
+  } else if (command === "task" && args[0] === "update") {
+    console.log(JSON.stringify(await store.updateTask(args[1] || "", args[2] || "", {
+      title: optionalOption(args, "--title"),
+      state: /** @type {"todo" | "doing" | "blocked" | "done" | undefined} */ (optionalOption(args, "--state")),
+      assignee: optionalOption(args, "--assignee"),
+      expectedRevision: Number(option(args, "--revision")),
+      actor: optionalOption(args, "--actor"),
+      reason: optionalOption(args, "--reason"),
+    }), null, 2));
+  } else if (command === "block") {
+    console.log(JSON.stringify(await store.setBlocked(args[0] || "", {
+      blocked: option(args, "--blocked") === "true",
+      expectedRevision: Number(option(args, "--revision")),
+      actor: optionalOption(args, "--actor"),
+      reason: optionalOption(args, "--reason"),
+    }), null, 2));
   } else if (command === "transition") {
     const expectedRevision = Number(option(args, "--revision"));
     console.log(JSON.stringify(await store.transition(args[0] || "", {
@@ -51,6 +83,9 @@ try {
       reason: optionalOption(args, "--reason"),
       confirmed: args.includes("--confirm"),
     }), null, 2));
+  } else if (command === "next") {
+    const index = new RequirementIndex(process.cwd());
+    console.log(JSON.stringify(nextRequirements(await index.search({})), null, 2));
   } else if (command === "github-list") {
     console.log(JSON.stringify(await new GithubImporter(process.cwd(), store).list(), null, 2));
   } else if (command === "import") {
@@ -73,7 +108,7 @@ try {
       reason: optionalOption(args, "--reason"),
     }), null, 2));
   } else {
-    console.log("Commands: create --title <title> --problem <problem> | list [--all] | show <id> | update <id> [fields] --revision <number> | transition <id> <state> --revision <number> [--actor <actor>] [--confirm] [--reason <reason>] | accept <id> --revision <number> --actor user [--reason <reason>] | archive <id> --revision <number> --actor user [--reason <reason>] | github-list | import <number> | doctor | reindex | serve [--port <port>]");
+    console.log("Commands: create --title <title> --problem <problem> | list [--all] | show <id> | update <id> [fields] --revision <number> | materialize <id> --revision <number> --assignee <agent> | task add <id> --title <title> --revision <number> [--assignee <agent>] | task update <id> <taskId> [--state <state>] [--assignee <agent>] --revision <number> | block <id> --blocked <boolean> --revision <number> [--reason <reason>] | transition <id> <state> --revision <number> [--actor <actor>] [--confirm] [--reason <reason>] | accept <id> --revision <number> --actor user [--reason <reason>] | archive <id> --revision <number> --actor user [--reason <reason>] | github-list | import <number> | doctor | reindex | serve [--port <port>]");
   }
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));

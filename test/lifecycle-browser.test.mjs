@@ -22,7 +22,7 @@ test("HTML 只展示合法迁移，提示缺失字段并由用户确认 ready �
   await createDialog.getByLabel("需求标题").fill("浏览器澄清流程");
   await createDialog.getByLabel("问题陈述").fill("只有用户能批准可以执行的需求。");
   await createDialog.getByRole("button", { name: "创建需求", exact: true }).click();
-  await page.locator('[data-requirement-id="REQ-0001"]').waitFor();
+  await page.locator('#requirement-list [data-requirement-id="REQ-0001"]').waitFor();
   assert.equal(await page.getByRole("button", { name: "进入 ready", exact: true }).count(), 0);
 
   for (const [to, state, revision] of [["triaged", "triaged", "2"], ["clarified", "clarified", "3"], ["planned", "planned", "4"]]) {

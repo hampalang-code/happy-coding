@@ -67,6 +67,27 @@ node src/cli.mjs show REQ-0001
 
 The default list excludes archived requirements. Successful data commands print JSON to stdout.
 
+## Execute tasks and follow up
+
+Materialize task drafts or create individual tasks, then assign an Agent. Tasks only use `todo`, `doing`, `blocked`, and `done`:
+
+```sh
+node src/cli.mjs materialize REQ-0001 --revision 6 --assignee agent
+node src/cli.mjs task add REQ-0001 --title "..." --assignee agent --revision 6
+node src/cli.mjs task update REQ-0001 T-001 --state doing --revision 8 --actor agent
+```
+
+Every task must have an assignee before `assigned`; at least one task must be `doing` before `in-progress`. Task completion never completes the requirement or bypasses later human gates.
+
+Set or clear the independent requirement `blocked` marker with a reason:
+
+```sh
+node src/cli.mjs block REQ-0001 --blocked true --revision 10 --reason "..."
+node src/cli.mjs block REQ-0001 --blocked false --revision 11 --reason "..."
+```
+
+Use `next` for deterministic follow-up ordering: human gates, unresolved blockers, verification failures/missing evidence when those records exist, then stale items and ordinary next actions. `NEXT_STALE_MS` controls staleness; queries never call a model, remote service, or write facts. HTML queue filters and `next` use the same rules, including labels, state, blockers, follow-up signals, and text search.
+
 ## External edits and recovery
 
 Manual Markdown edits must increment the requirement's `revision` and update `updatedAt`; otherwise later writers cannot distinguish stale content by revision. The local service debounces valid changes and refreshes HTML through SSE. Never bypass schema validation or rewrite a damaged file just to make it parse.

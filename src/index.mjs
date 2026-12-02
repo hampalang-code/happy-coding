@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { analyzeRequirements } from "./diagnostics.mjs";
+import { followUpSignals } from "./follow-up.mjs";
 
 export class RequirementIndex {
   /** @param {string} cwd */
@@ -37,7 +38,7 @@ export class RequirementIndex {
     return { rebuilt: true, requirements, diagnostics: [] };
   }
 
-  /** @param {{query?: string, state?: string, includeArchived?: boolean}} options */
+  /** @param {{query?: string, state?: string, includeArchived?: boolean, label?: string, blocked?: boolean, followUp?: string}} options */
   async search(options) {
     const cached = await this.read();
     const requirements = cached ? cached.requirements : (await analyzeRequirements(this.cwd)).requirements;
@@ -45,6 +46,10 @@ export class RequirementIndex {
     return requirements.filter((requirement) => {
       if (!options.includeArchived && requirement.state === "archived") return false;
       if (options.state && requirement.state !== options.state) return false;
+      if (options.label && !requirement.labels.includes(options.label)) return false;
+      const signals = followUpSignals(requirement);
+      if (options.blocked && !signals.includes("blocked")) return false;
+      if (options.followUp && !signals.includes(options.followUp)) return false;
       if (!query) return true;
       return [requirement.id, requirement.title, requirement.problem].some((value) => value.toLocaleLowerCase().includes(query));
     });

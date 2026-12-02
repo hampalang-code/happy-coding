@@ -141,6 +141,28 @@ h3 { font: 600 16px/1.35 var(--font-display); }
 .clarification-grid ul { margin: 0; padding-left: 20px; color: var(--muted); }
 .clarification-grid li { margin-bottom: 7px; overflow-wrap: anywhere; }
 .clarification-grid .field-empty { list-style: none; margin-left: -20px; }
+.filter-form { display: grid; gap: 10px; margin-bottom: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+.filter-form label { margin: 0; color: var(--muted); font-size: 12px; }
+.filter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.filter-grid input, .filter-grid select { min-width: 0; padding: 8px; }
+.filter-checkbox { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.filter-checkbox input { width: 24px; height: 24px; }
+.next-panel { margin-bottom: 16px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
+.next-action { width: 100%; min-height: 44px; margin-top: 8px; padding: 10px; color: var(--fg); text-align: left; background: var(--accent-wash); border: 1px solid var(--accent); border-radius: 8px; cursor: pointer; }
+.next-empty { margin: 8px 0 0; color: var(--muted); }
+.card-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.signal-badge, .label-badge { padding: 2px 6px; border: 1px solid var(--border); border-radius: 5px; color: var(--muted); font: 500 12px/1.4 var(--font-mono); }
+.label-badge { border-style: dashed; }
+.tasks-section { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--border); }
+.section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.section-heading h3 { margin: 0; }
+.task-list { display: grid; gap: 12px; }
+.task-item { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.task-item label { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 12px; min-height: 40px; }
+.task-item select, .task-item input { min-height: 36px; }
+.task-add-form { margin: 16px 0; }
+#toggle-block { margin-bottom: 4px; }
+
 .lifecycle-actions { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--border); }
 .ready-status { margin-bottom: 14px; padding: 11px 13px; color: var(--fg); border: 1px solid var(--border); border-radius: 10px; }
 .transition-actions { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -171,7 +193,7 @@ input:hover, textarea:hover { border-color: var(--muted); }
 .github-options { display: grid; gap: 10px; max-height: 420px; overflow: auto; margin: 18px 0; }
 .github-option { display: grid; grid-template-columns: 24px auto minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 56px; margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
 .github-option:has(input:checked) { border-color: var(--accent); background: var(--accent-wash); }
-.github-option input { width: 20px; height: 20px; margin: 0; }
+.github-option input { width: 24px; height: 24px; margin: 0; }
 .github-number, .github-meta { font: 500 12px/1.5 var(--font-mono); }
 .github-title { overflow-wrap: anywhere; }
 .github-meta { color: var(--muted); }
@@ -206,7 +228,7 @@ input:hover, textarea:hover { border-color: var(--muted); }
   .button { padding: 10px 12px; }
   .workbench { grid-template-columns: minmax(0, 1fr); padding: 12px; gap: 12px; }
   .panel { min-height: 0; max-height: none; padding: 16px; }
-  .queue-panel { max-height: 480px; }
+  .queue-panel { max-height: none; }
   .activity-panel { grid-column: auto; }
   .metadata { grid-template-columns: 1fr; }
   .detail-title { font-size: 25px; margin: 24px 0; }

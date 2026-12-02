@@ -2,7 +2,7 @@
 
 一个本地优先的需求管理骨架：Node.js 公开 API、CLI、Agent Skill 和 HTML 三栏工作台共享同一份 Markdown/YAML 事实源与 JSONL 事件历史。
 
-当前实现对应 GitHub Issues #2、#3、#8 和 #9：支持本地需求全生命周期基础能力、外部事实源实时同步与诊断、索引重建，以及 GitHub Issues 的一次性显式导入。远程映射去重，导入始终进入 `inbox`，外部 HTML 与指令文本只作为不可信数据处理。后续执行状态、证据采集、反馈分类和 GitHub 发布同步由后续工单交付。
+当前实现对应 GitHub Issues #2、#3、#4、#8 和 #9：除本地需求、外部同步诊断和 GitHub 导入外，还支持任务四态与 Agent 分配、`ready → assigned → in-progress`、独立 `blocked`、确定性 `next`、标签/状态/阻塞/跟进/文本筛选。后续执行状态、证据采集、反馈分类和 GitHub 发布同步由后续工单交付。
 
 ## 运行
 
@@ -49,6 +49,20 @@ node src/cli.mjs reindex
 ```sh
 node src/cli.mjs accept REQ-0001 --revision 1 --actor user --reason "已审阅并接受外部修改"
 ```
+
+## 任务与跟进
+
+任务只使用 `todo`、`doing`、`blocked`、`done`。所有任务分配执行者后才能进入 `assigned`，至少一个任务为 `doing` 才能进入 `in-progress`；任务完成不会自动完成需求。
+
+```sh
+node src/cli.mjs materialize REQ-0001 --revision 6 --assignee agent
+node src/cli.mjs task add REQ-0001 --title "补充验证" --assignee agent --revision 6
+node src/cli.mjs task update REQ-0001 T-001 --state doing --revision 8 --actor agent
+node src/cli.mjs block REQ-0001 --blocked true --revision 10 --reason "等待上游"
+node src/cli.mjs next
+```
+
+`NEXT_STALE_MS` 控制 stale 阈值；`next` 查询不启动模型、不访问远程服务、不修改事实源。
 
 ## GitHub 导入
 

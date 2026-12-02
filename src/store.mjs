@@ -21,6 +21,10 @@ import { isGithubRequirement } from "./github-mapping.mjs";
  * @property {string} createdAt
  * @property {string} updatedAt
  * @property {{provider: "github", number: number, url: string, state: string, importedAt: string} | null} remote
+ * @property {{id: string, title: string, state: "todo" | "doing" | "blocked" | "done", assignee: string, createdAt: string, updatedAt: string}[]} tasks
+ * @property {string[]} labels
+ * @property {boolean} blocked
+ * @property {string} blockedReason
  * @property {string} [sourceHash]
  * @property {boolean} [externalModified]
  */
@@ -103,6 +107,10 @@ export class RequirementStore {
         createdAt: now,
         updatedAt: now,
         remote,
+        tasks: [],
+        labels: [],
+        blocked: false,
+        blockedReason: "",
       };
       const event = {
         eventId: randomUUID(),
@@ -145,6 +153,10 @@ export class RequirementStore {
         createdAt: now,
         updatedAt: now,
         remote: null,
+        tasks: [],
+        labels: [],
+        blocked: false,
+        blockedReason: "",
       };
       const event = {
         eventId: randomUUID(),
@@ -162,8 +174,131 @@ export class RequirementStore {
 
   /**
    * @param {string} id
+   * @param {{expectedRevision: number, actor?: string, assignee: string}} input
+   */
+  async materializeTasks(id, input) {
+    const existing = await this.get(id);
+    if (existing.tasks.length) return { requirement: existing, duplicate: true };
+    const assignee = requiredText(input.assignee, "assignee");
+    const requirement = await this.mutate(id, input.expectedRevision, (current) => {
+      if (current.state !== "ready") throw new DomainError("INVALID_TRANSITION", "Tasks can only be materialized from ready", 409);
+      if (current.tasks.length) return { requirement: current, event: null };
+      if (!current.taskDrafts.length) throw new DomainError("TASKS_REQUIRED", "At least one task draft is required", 422);
+      const now = new Date().toISOString();
+      /** @type {Requirement["tasks"]} */
+      const tasks = current.taskDrafts.map((title, index) => ({
+        id: `T-${String(index + 1).padStart(3, "0")}`,
+        title,
+        state: "todo",
+        assignee,
+        createdAt: now,
+        updatedAt: now,
+      }));
+      const updated = { ...current, tasks, revision: current.revision + 1, updatedAt: now };
+      const event = {
+        eventId: randomUUID(),
+        type: "tasks.materialized",
+        requirementId: id,
+        revision: updated.revision,
+        actor: input.actor || "agent",
+        at: now,
+        data: { assignee, taskIds: tasks.map((task) => task.id) },
+      };
+      return { requirement: updated, event };
+    });
+    return { requirement, duplicate: false };
+  }
+
+  /**
+   * @param {string} id
+   * @param {{title: string, assignee?: string, expectedRevision: number, actor?: string, reason?: string}} input
+   */
+  async createTask(id, input) {
+    return this.mutate(id, input.expectedRevision, (current) => {
+      const title = requiredText(input.title, "title");
+      const assignee = input.assignee || "";
+      if (typeof assignee !== "string") throw new DomainError("VALIDATION_ERROR", "assignee must be a string", 400);
+      const now = new Date().toISOString();
+      const nextNumber = current.tasks.reduce((highest, task) => Math.max(highest, Number(task.id.slice(2)) + 1), 1);
+      const task = /** @type {Requirement["tasks"][number]} */ ({ id: `T-${String(nextNumber).padStart(3, "0")}`, title, state: "todo", assignee, createdAt: now, updatedAt: now });
+      const requirement = { ...current, tasks: [...current.tasks, task], revision: current.revision + 1, updatedAt: now };
+      const event = {
+        eventId: randomUUID(),
+        type: "task.created",
+        requirementId: id,
+        revision: requirement.revision,
+        actor: input.actor || "agent",
+        reason: input.reason || "",
+        at: now,
+        data: task,
+      };
+      return { requirement, event };
+    });
+  }
+
+  /**
+   * @param {string} id
+   * @param {string} taskId
+   * @param {{title?: string, state?: "todo" | "doing" | "blocked" | "done", assignee?: string, expectedRevision: number, actor?: string, reason?: string}} input
+   */
+  async updateTask(id, taskId, input) {
+    return this.mutate(id, input.expectedRevision, (current) => {
+      const task = current.tasks.find((item) => item.id === taskId);
+      if (!task) throw new DomainError("NOT_FOUND", `Task ${taskId} does not exist on ${id}`, 404);
+      const title = input.title === undefined ? task.title : requiredText(input.title, "title");
+      const state = input.state === undefined ? task.state : input.state;
+      if (!["todo", "doing", "blocked", "done"].includes(state)) throw new DomainError("VALIDATION_ERROR", "Invalid task state", 400);
+      const assignee = input.assignee === undefined ? task.assignee : input.assignee;
+      if (typeof assignee !== "string") throw new DomainError("VALIDATION_ERROR", "assignee must be a string", 400);
+      const reason = input.reason || "";
+      if (typeof reason !== "string") throw new DomainError("VALIDATION_ERROR", "reason must be a string", 400);
+      const now = new Date().toISOString();
+      const tasks = current.tasks.map((item) => item.id === taskId ? { ...item, title, state, assignee, updatedAt: now } : item);
+      const requirement = { ...current, tasks, revision: current.revision + 1, updatedAt: now };
+      const event = {
+        eventId: randomUUID(),
+        type: "task.updated",
+        requirementId: id,
+        revision: requirement.revision,
+        actor: input.actor || "agent",
+        reason,
+        at: now,
+        data: { taskId, title, state, assignee },
+      };
+      return { requirement, event };
+    });
+  }
+
+  /**
+   * @param {string} id
+   * @param {{blocked: boolean, expectedRevision: number, actor?: string, reason?: string}} input
+   */
+  async setBlocked(id, input) {
+    return this.mutate(id, input.expectedRevision, (current) => {
+      if (typeof input.blocked !== "boolean") throw new DomainError("VALIDATION_ERROR", "blocked must be a boolean", 400);
+      const reason = input.reason || "";
+      if (typeof reason !== "string") throw new DomainError("VALIDATION_ERROR", "reason must be a string", 400);
+      if (input.blocked && !reason.trim()) throw new DomainError("REASON_REQUIRED", "A reason is required when blocking a requirement", 400);
+      const now = new Date().toISOString();
+      const requirement = { ...current, blocked: input.blocked, blockedReason: input.blocked ? reason : "", revision: current.revision + 1, updatedAt: now };
+      const event = {
+        eventId: randomUUID(),
+        type: input.blocked ? "requirement.blocked" : "requirement.unblocked",
+        requirementId: id,
+        revision: requirement.revision,
+        actor: input.actor || "agent",
+        reason,
+        at: now,
+        data: { blocked: input.blocked, reason },
+      };
+      return { requirement, event };
+    });
+  }
+
+  /**
+   * @param {string} id
    * @param {number} expectedRevision
-   * @param {(current: Requirement) => {requirement: Requirement, event: {requirementId: string} & Record<string, unknown>}} mutation
+   * @param {(current: Requirement) => {requirement: Requirement, event: ({requirementId: string} & Record<string, unknown>) | null}} mutation
    * @param {{acceptExternal?: boolean}} [options]
    * @returns {Promise<Requirement>}
    */
@@ -180,6 +315,7 @@ export class RequirementStore {
         throw new DomainError("REVISION_CONFLICT", "Requirement has changed since it was read", 409, { requirement: current });
       }
       const { requirement, event } = mutation(current);
+      if (event === null) return requirement;
       await this.commit(requirement, event, previousSource);
       return requirement;
     });
@@ -187,7 +323,7 @@ export class RequirementStore {
 
   /**
    * @param {string} id
-   * @param {{title?: string, problem?: string, acceptanceCriteria?: string[], nonGoals?: string[], taskDrafts?: string[], dependencies?: string[], risks?: string[], expectedRevision: number, actor?: string, reason?: string}} input
+   * @param {{title?: string, problem?: string, acceptanceCriteria?: string[], nonGoals?: string[], taskDrafts?: string[], dependencies?: string[], risks?: string[], labels?: string[], expectedRevision: number, actor?: string, reason?: string}} input
    * @returns {Promise<Requirement>}
    */
   async update(id, input) {
@@ -199,10 +335,11 @@ export class RequirementStore {
       const taskDrafts = input.taskDrafts === undefined ? current.taskDrafts : stringList(input.taskDrafts, "taskDrafts");
       const dependencies = input.dependencies === undefined ? current.dependencies : stringList(input.dependencies, "dependencies");
       const risks = input.risks === undefined ? current.risks : stringList(input.risks, "risks");
+      const labels = input.labels === undefined ? current.labels : stringList(input.labels, "labels");
       const reason = input.reason || "";
       if (typeof reason !== "string") throw new DomainError("VALIDATION_ERROR", "reason must be a string", 400);
       const now = new Date().toISOString();
-      const requirement = { ...current, title, problem, acceptanceCriteria, nonGoals, taskDrafts, dependencies, risks, revision: current.revision + 1, updatedAt: now };
+      const requirement = { ...current, title, problem, acceptanceCriteria, nonGoals, taskDrafts, dependencies, risks, labels, revision: current.revision + 1, updatedAt: now };
       const event = {
         eventId: randomUUID(),
         type: "requirement.updated",
@@ -211,7 +348,7 @@ export class RequirementStore {
         actor: input.actor || "user",
         reason,
         at: now,
-        data: { title, problem, acceptanceCriteria, nonGoals, taskDrafts, dependencies, risks },
+        data: { title, problem, acceptanceCriteria, nonGoals, taskDrafts, dependencies, risks, labels },
       };
       return { requirement, event };
     });
@@ -451,6 +588,10 @@ function serializeRequirement(requirement) {
     `taskDrafts: ${JSON.stringify(requirement.taskDrafts)}`,
     `dependencies: ${JSON.stringify(requirement.dependencies)}`,
     `risks: ${JSON.stringify(requirement.risks)}`,
+    `tasks: ${JSON.stringify(requirement.tasks)}`,
+    `labels: ${JSON.stringify(requirement.labels)}`,
+    `blocked: ${requirement.blocked}`,
+    `blockedReason: ${JSON.stringify(requirement.blockedReason)}`,
     `remote: ${JSON.stringify(requirement.remote)}`,
     `revision: ${requirement.revision}`,
     `createdAt: ${JSON.stringify(requirement.createdAt)}`,
@@ -510,8 +651,12 @@ export function parseRequirement(source, expectedId) {
     const taskDrafts = parseStringList(fields.taskDrafts, "taskDrafts");
     const dependencies = parseStringList(fields.dependencies, "dependencies");
     const risks = parseStringList(fields.risks, "risks");
+    const tasks = parseTasks(fields.tasks);
+    const labels = parseStringList(fields.labels, "labels");
+    const blocked = fields.blocked === undefined ? false : fields.blocked === "true" ? true : fields.blocked === "false" ? false : null;
+    const blockedReason = fields.blockedReason === undefined ? "" : JSON.parse(fields.blockedReason);
     const remote = fields.remote === undefined ? null : parseRemote(JSON.parse(fields.remote));
-    if (id !== expectedId || !isRequirementState(state) || !Number.isSafeInteger(revision) || revision < 1) {
+    if (id !== expectedId || !isRequirementState(state) || !Number.isSafeInteger(revision) || revision < 1 || typeof blocked !== "boolean" || typeof blockedReason !== "string") {
       throw new Error("Invalid requirement fields");
     }
     return {
@@ -524,6 +669,10 @@ export function parseRequirement(source, expectedId) {
       taskDrafts,
       dependencies,
       risks,
+      tasks,
+      labels,
+      blocked,
+      blockedReason,
       revision,
       createdAt: requiredText(createdAt, "createdAt"),
       updatedAt: requiredText(updatedAt, "updatedAt"),
@@ -540,6 +689,28 @@ export function parseRequirement(source, expectedId) {
 /** @param {string} id */
 function assertId(id) {
   if (!isRequirementId(id)) throw new DomainError("INVALID_ID", "Requirement ID must look like REQ-0001", 400);
+}
+
+/** @param {string | undefined} source @returns {Requirement["tasks"]} */
+function parseTasks(source) {
+  if (source === undefined) return [];
+  const value = JSON.parse(source);
+  if (!Array.isArray(value)) throw new DomainError("INVALID_TASKS", "tasks must be an array", 422);
+  const ids = new Set();
+  return value.map((task) => {
+    if (!task || typeof task !== "object" || !/^T-\d{3}$/.test(task.id) || ids.has(task.id) || !["todo", "doing", "blocked", "done"].includes(task.state) || typeof task.assignee !== "string") {
+      throw new DomainError("INVALID_TASKS", "Invalid task metadata", 422);
+    }
+    ids.add(task.id);
+    return {
+      id: task.id,
+      title: requiredText(task.title, "task.title"),
+      state: task.state,
+      assignee: task.assignee,
+      createdAt: requiredText(task.createdAt, "task.createdAt"),
+      updatedAt: requiredText(task.updatedAt, "task.updatedAt"),
+    };
+  });
 }
 
 /** @param {unknown} value @returns {Requirement["remote"]} */

@@ -32,6 +32,6 @@ test("外部合法 Markdown 编辑经去抖后实时刷新当前队列和详情"
 
   await page.getByRole("heading", { name: "外部修订标题", exact: true }).waitFor();
   assert.equal(await page.getByTestId("revision").textContent(), "2");
-  assert.match(await page.locator('[data-requirement-id="REQ-0001"]').textContent(), /外部修订标题/);
+  assert.match(await page.locator('#requirement-list [data-requirement-id="REQ-0001"]').textContent(), /外部修订标题/);
   assert.equal(navigations, 0);
 });

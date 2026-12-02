@@ -8,12 +8,17 @@ import { RequirementWatcher } from "./change-watcher.mjs";
 import { diagnoseWorkspace } from "./diagnostics.mjs";
 import { RequirementIndex } from "./index.mjs";
 import { GithubImporter } from "./github.mjs";
+import { followUpSignals, nextRequirements } from "./follow-up.mjs";
 
 const requirementRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})$`);
 const eventsRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/events$`);
 const transitionRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/transitions$`);
 const archiveRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/archive$`);
 const acceptRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/accept$`);
+const materializeRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/tasks/materialize$`);
+const tasksRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/tasks$`);
+const taskRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/tasks/(T-\\d{3})$`);
+const blockRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/block$`);
 
 /** @type {Record<string, [string, string]>} */
 const publicFiles = {
@@ -89,12 +94,24 @@ export async function startHttpServer(options = {}) {
         return send(response, 200, { ok: report.ok, diagnostics: report.diagnostics });
       }
       if (request.method === "GET" && url.pathname === "/api/requirements") {
+        const requirements = await index.search({
+          query: url.searchParams.get("q") || "",
+          state: url.searchParams.get("state") || "",
+          includeArchived: url.searchParams.get("includeArchived") === "true",
+          label: url.searchParams.get("label") || "",
+          blocked: url.searchParams.get("blocked") === "true",
+          followUp: url.searchParams.get("followUp") || "",
+        });
         return send(response, 200, {
-          requirements: await index.search({
-            query: url.searchParams.get("q") || "",
-            state: url.searchParams.get("state") || "",
-            includeArchived: url.searchParams.get("includeArchived") === "true",
-          }),
+          requirements,
+          followUps: Object.fromEntries(requirements.map((requirement) => [requirement.id, followUpSignals(requirement)])),
+        });
+      }
+      if (request.method === "GET" && url.pathname === "/api/next") {
+        const requirements = await index.search({});
+        return send(response, 200, {
+          items: nextRequirements(requirements),
+          rules: { staleMs: Number(process.env.NEXT_STALE_MS ?? 7 * 24 * 60 * 60 * 1000) },
         });
       }
       if (request.method === "POST" && url.pathname === "/api/reindex") {
@@ -140,6 +157,34 @@ export async function startHttpServer(options = {}) {
       if (request.method === "POST" && acceptMatch) {
         const input = await readJson(request);
         const requirement = await store.acknowledge(acceptMatch[1], input);
+        await index.invalidate();
+        return send(response, 200, { requirement });
+      }
+      const materializeMatch = url.pathname.match(materializeRoute);
+      if (request.method === "POST" && materializeMatch) {
+        const input = await readJson(request);
+        const result = await store.materializeTasks(materializeMatch[1], input);
+        if (!result.duplicate) await index.invalidate();
+        return send(response, result.duplicate ? 200 : 201, result);
+      }
+      const tasksMatch = url.pathname.match(tasksRoute);
+      if (request.method === "POST" && tasksMatch) {
+        const input = await readJson(request);
+        const requirement = await store.createTask(tasksMatch[1], input);
+        await index.invalidate();
+        return send(response, 201, { requirement });
+      }
+      const taskMatch = url.pathname.match(taskRoute);
+      if (request.method === "PATCH" && taskMatch) {
+        const input = await readJson(request);
+        const requirement = await store.updateTask(taskMatch[1], taskMatch[2], input);
+        await index.invalidate();
+        return send(response, 200, { requirement });
+      }
+      const blockMatch = url.pathname.match(blockRoute);
+      if (request.method === "POST" && blockMatch) {
+        const input = await readJson(request);
+        const requirement = await store.setBlocked(blockMatch[1], input);
         await index.invalidate();
         return send(response, 200, { requirement });
       }

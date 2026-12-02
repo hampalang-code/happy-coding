@@ -14,6 +14,10 @@
  * @property {boolean} [externalModified]
  * @property {string} updatedAt
  * @property {{provider: "github", number: number, url: string, state: string, importedAt: string} | null} remote
+ * @property {{id: string, title: string, state: "todo" | "doing" | "blocked" | "done", assignee: string, createdAt: string, updatedAt: string}[]} tasks
+ * @property {string[]} labels
+ * @property {boolean} blocked
+ * @property {string} blockedReason
  *
  * @typedef {object} RequirementEvent
  * @property {string} type
@@ -37,7 +41,7 @@
  * @typedef {Error & {code?: string}} UiError
  */
 
-/** @type {{requirements: Requirement[], selected: Requirement | null, events: RequirementEvent[], actions: RequirementActions, diagnostics: Diagnostic[], editing: boolean, editBaseRevision: number}} */
+/** @type {{requirements: Requirement[], selected: Requirement | null, events: RequirementEvent[], actions: RequirementActions, diagnostics: Diagnostic[], editing: boolean, editBaseRevision: number, followUps: Record<string, string[]>, nextItems: {requirementId: string, title: string, kind: string, reason: string, action: string}[], filters: {q: string, state: string, label: string, followUp: string, blocked: boolean}}} */
 const state = {
   requirements: [],
   selected: null,
@@ -46,6 +50,9 @@ const state = {
   diagnostics: [],
   editing: false,
   editBaseRevision: 0,
+  followUps: {},
+  nextItems: [],
+  filters: { q: "", state: "", label: "", followUp: "", blocked: false },
 };
 
 const elements = {
@@ -81,6 +88,20 @@ const elements = {
   diagnosticsPanel: query("#diagnostics-panel", HTMLElement),
   diagnosticsSummary: query("#diagnostics-summary", HTMLElement),
   diagnosticsList: query("#diagnostics-list", HTMLUListElement),
+  filterForm: query("#filter-form", HTMLFormElement),
+  filterQ: query("#filter-q", HTMLInputElement),
+  filterState: query("#filter-state", HTMLSelectElement),
+  filterFollowUp: query("#filter-followUp", HTMLSelectElement),
+  filterLabel: query("#filter-label", HTMLInputElement),
+  filterBlocked: query("#filter-blocked", HTMLInputElement),
+  nextAction: query("#next-action", HTMLButtonElement),
+  nextEmpty: query("#next-empty", HTMLElement),
+  taskList: query("#task-list", HTMLDivElement),
+  materializeTasks: query("#materialize-tasks", HTMLButtonElement),
+  toggleBlock: query("#toggle-block", HTMLButtonElement),
+  taskAddForm: query("#task-add-form", HTMLFormElement),
+  taskTitle: query("#task-title", HTMLInputElement),
+  taskAssignee: query("#task-assignee", HTMLInputElement),
   readyDialog: query("#ready-dialog", HTMLDialogElement),
   archiveDialog: query("#archive-dialog", HTMLDialogElement),
   confirmReady: query("#confirm-ready", HTMLButtonElement),
@@ -134,14 +155,22 @@ async function request(path, options = {}) {
 async function refresh(selectId = state.selected?.id) {
   elements.appError.hidden = true;
   elements.queueLoading.hidden = false;
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(state.filters)) {
+    if (value) query.set(key, String(value));
+  }
   try {
-    const [{ requirements }, { diagnostics }] = await Promise.all([
-      request("/api/requirements"),
+    const [{ requirements, followUps }, { diagnostics }, { items }] = await Promise.all([
+      request(`/api/requirements?${query}`),
       request("/api/diagnostics"),
+      request("/api/next"),
     ]);
     state.requirements = requirements;
+    state.followUps = followUps;
+    state.nextItems = items;
     state.diagnostics = diagnostics;
     renderDiagnostics();
+    renderNext();
     const selectedId = state.requirements.some((item) => item.id === selectId) ? selectId : state.requirements[0]?.id;
     renderQueue();
     if (selectedId) await selectRequirement(selectedId);
@@ -200,6 +229,17 @@ function renderDiagnostics() {
   }
 }
 
+function renderNext() {
+  const next = state.nextItems[0];
+  elements.nextEmpty.hidden = Boolean(next);
+  elements.nextAction.hidden = !next;
+  if (!next) return;
+  elements.nextAction.dataset.requirementId = next.requirementId;
+  elements.nextAction.textContent = `${next.title} · ${next.action}`;
+  elements.nextAction.title = next.reason;
+  elements.nextAction.setAttribute("aria-label", `${next.kind}：${next.title}。${next.reason}。${next.action}`);
+}
+
 function renderQueue() {
   elements.requirementCount.textContent = String(state.requirements.length);
   elements.queueEmpty.hidden = state.requirements.length !== 0;
@@ -227,7 +267,21 @@ function renderQueue() {
     const problem = document.createElement("span");
     problem.className = "card-problem";
     problem.textContent = requirement.problem;
-    button.append(meta, title, problem);
+    const badges = document.createElement("span");
+    badges.className = "card-badges";
+    for (const signal of state.followUps[requirement.id] || []) {
+      const badge = document.createElement("span");
+      badge.className = "signal-badge";
+      badge.textContent = signal;
+      badges.append(badge);
+    }
+    for (const label of requirement.labels) {
+      const badge = document.createElement("span");
+      badge.className = "label-badge";
+      badge.textContent = label;
+      badges.append(badge);
+    }
+    button.append(meta, title, problem, badges);
     button.addEventListener("click", () => selectRequirement(requirement.id));
     wrapper.append(button);
     elements.requirementList.append(wrapper);
@@ -263,6 +317,7 @@ function renderDetail() {
   }
   renderClarificationFields();
   renderLifecycleActions();
+  renderTasks();
 }
 
 /** @type {Record<string, string>} */
@@ -272,11 +327,12 @@ const fieldLabels = {
   taskDrafts: "任务草案",
   dependencies: "依赖",
   risks: "风险",
+  labels: "标签",
 };
 
 function renderClarificationFields() {
   if (!state.selected) return;
-  for (const field of /** @type {const} */ (["acceptanceCriteria", "nonGoals", "taskDrafts", "dependencies", "risks"])) {
+  for (const field of /** @type {const} */ (["acceptanceCriteria", "nonGoals", "taskDrafts", "dependencies", "risks", "labels"])) {
     const list = query(`#view-${field}`, HTMLUListElement);
     list.replaceChildren();
     const values = state.selected[field];
@@ -328,6 +384,73 @@ function renderLifecycleActions() {
       await performTransition(action.to, false, reason);
     });
     elements.transitionActions.append(button);
+  }
+}
+
+function renderTasks() {
+  if (!state.selected) {
+    elements.taskList.replaceChildren();
+    elements.materializeTasks.hidden = true;
+    elements.toggleBlock.hidden = true;
+    return;
+  }
+  const { tasks, taskDrafts, state: requirementState, blocked } = state.selected;
+  elements.materializeTasks.hidden = !(requirementState === "ready" && tasks.length === 0 && taskDrafts.length > 0);
+  elements.toggleBlock.hidden = false;
+  elements.toggleBlock.textContent = blocked ? "解除阻塞" : "标记阻塞";
+  elements.taskList.replaceChildren();
+  if (tasks.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "field-empty";
+    empty.textContent = "尚未创建执行任务";
+    elements.taskList.append(empty);
+  }
+  for (const task of tasks) {
+    const item = document.createElement("div");
+    item.className = "task-item";
+    item.dataset.taskId = task.id;
+    const title = document.createElement("strong");
+    title.textContent = task.title;
+    const stateLabel = document.createElement("label");
+    stateLabel.textContent = "状态";
+    const select = document.createElement("select");
+    select.dataset.taskState = task.id;
+    for (const value of ["todo", "doing", "blocked", "done"]) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value;
+      option.selected = task.state === value;
+      select.append(option);
+    }
+    select.addEventListener("change", () => updateTask(task.id, { state: select.value }, select));
+    stateLabel.append(select);
+    const assigneeLabel = document.createElement("label");
+    assigneeLabel.textContent = "执行者";
+    const assignee = document.createElement("input");
+    assignee.value = task.assignee;
+    assignee.dataset.taskAssignee = task.id;
+    assignee.addEventListener("change", () => updateTask(task.id, { assignee: assignee.value }, assignee));
+    assigneeLabel.append(assignee);
+    item.append(title, stateLabel, assigneeLabel);
+    elements.taskList.append(item);
+  }
+}
+
+/** @param {string} taskId @param {Record<string, string>} changes @param {HTMLButtonElement | HTMLInputElement | HTMLSelectElement} control */
+async function updateTask(taskId, changes, control) {
+  if (!state.selected) return;
+  control.disabled = true;
+  try {
+    await request(`/api/requirements/${state.selected.id}/tasks/${taskId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ ...changes, expectedRevision: state.selected.revision, actor: "user", reason: "HTML 更新任务" }),
+    });
+    await refresh(state.selected.id);
+    showToast(`${taskId} 已更新`);
+  } catch (error) {
+    showAppError(error);
+  } finally {
+    control.disabled = false;
   }
 }
 
@@ -389,13 +512,22 @@ function renderEvents() {
     type.textContent = event.type;
     const title = document.createElement("div");
     title.className = "event-title";
-    title.textContent = event.type === "requirement.created"
-      ? "需求已创建"
-      : event.type === "requirement.transitioned"
-        ? `状态迁移：${event.data?.from || "未知"} → ${event.data?.to || "未知"}`
-        : event.type === "requirement.archived"
-          ? "需求已归档"
-          : event.type === "requirement.imported" ? "已从 GitHub 导入" : "需求已修订";
+    /** @type {Record<string, string>} */
+    const eventTitles = {
+      "requirement.created": "需求已创建",
+      "requirement.updated": "需求已修订",
+      "requirement.archived": "需求已归档",
+      "requirement.imported": "已从 GitHub 导入",
+      "requirement.external-accepted": "已接受外部修订",
+      "tasks.materialized": "任务草案已生成并分配",
+      "task.created": "任务已创建",
+      "task.updated": "任务已更新",
+      "requirement.blocked": "需求已阻塞",
+      "requirement.unblocked": "阻塞已解除",
+    };
+    title.textContent = event.type === "requirement.transitioned"
+      ? `状态迁移：${event.data?.from || "未知"} → ${event.data?.to || "未知"}`
+      : eventTitles[event.type] || "需求已修订";
     const meta = document.createElement("div");
     meta.className = "event-meta";
     meta.textContent = `${event.actor} · 修订 ${event.revision} · ${formatTime(event.at)}`;
@@ -572,6 +704,82 @@ elements.confirmGithub.addEventListener("click", async () => {
   }
 });
 
+elements.materializeTasks.addEventListener("click", async () => {
+  if (!state.selected) return;
+  elements.materializeTasks.disabled = true;
+  try {
+    await request(`/api/requirements/${state.selected.id}/tasks/materialize`, {
+      method: "POST",
+      body: JSON.stringify({ expectedRevision: state.selected.revision, actor: "user", assignee: "agent" }),
+    });
+    await refresh(state.selected.id);
+    showToast("任务草案已生成并分配给 Agent");
+  } catch (error) {
+    showAppError(error);
+  } finally {
+    elements.materializeTasks.disabled = false;
+  }
+});
+
+elements.taskAddForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!state.selected) return;
+  const button = /** @type {HTMLButtonElement | null} */ (event.submitter);
+  if (button) button.disabled = true;
+  try {
+    await request(`/api/requirements/${state.selected.id}/tasks`, {
+      method: "POST",
+      body: JSON.stringify({
+        title: elements.taskTitle.value,
+        assignee: elements.taskAssignee.value,
+        expectedRevision: state.selected.revision,
+        actor: "user",
+        reason: "HTML 添加任务",
+      }),
+    });
+    elements.taskTitle.value = "";
+    await refresh(state.selected.id);
+    showToast("新任务已加入执行队列");
+  } catch (error) {
+    showAppError(error);
+  } finally {
+    if (button) button.disabled = false;
+  }
+});
+
+elements.toggleBlock.addEventListener("click", async () => {
+  if (!state.selected) return;
+  const blocked = !state.selected.blocked;
+  let reason = blocked ? window.prompt("请输入阻塞原因", "") : "用户解除阻塞";
+  if (reason === null || (blocked && !reason.trim())) return;
+  try {
+    await request(`/api/requirements/${state.selected.id}/block`, {
+      method: "POST",
+      body: JSON.stringify({ blocked, expectedRevision: state.selected.revision, actor: "user", reason }),
+    });
+    await refresh(state.selected.id);
+    showToast(blocked ? "已标记阻塞并更新 next" : "已解除阻塞并更新 next");
+  } catch (error) {
+    showAppError(error);
+  }
+});
+
+elements.nextAction.addEventListener("click", () => {
+  if (elements.nextAction.dataset.requirementId) selectRequirement(elements.nextAction.dataset.requirementId);
+});
+
+elements.filterForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  state.filters = {
+    q: elements.filterQ.value.trim(),
+    state: elements.filterState.value,
+    label: elements.filterLabel.value.trim(),
+    followUp: elements.filterFollowUp.value,
+    blocked: elements.filterBlocked.checked,
+  };
+  refresh();
+});
+
 elements.createForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   elements.createError.hidden = true;
@@ -602,7 +810,7 @@ query("#edit-requirement", HTMLElement).addEventListener("click", () => {
   state.editBaseRevision = state.selected.revision;
   query("#edit-title", HTMLInputElement).value = state.selected.title;
   query("#edit-problem", HTMLTextAreaElement).value = state.selected.problem;
-  for (const field of /** @type {const} */ (["acceptanceCriteria", "nonGoals", "taskDrafts", "dependencies", "risks"])) {
+  for (const field of /** @type {const} */ (["acceptanceCriteria", "nonGoals", "taskDrafts", "dependencies", "risks", "labels"])) {
     query(`#edit-${field}`, HTMLTextAreaElement).value = state.selected[field].join("\n");
   }
   elements.editError.hidden = true;
@@ -669,6 +877,7 @@ elements.editForm.addEventListener("submit", async (event) => {
         taskDrafts: formLines(form, "taskDrafts"),
         dependencies: formLines(form, "dependencies"),
         risks: formLines(form, "risks"),
+        labels: formLines(form, "labels"),
         expectedRevision: state.editBaseRevision,
         actor: "user",
         reason: "HTML 工作台修订",
