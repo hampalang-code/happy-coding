@@ -3,6 +3,7 @@ import { open, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/p
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { formatRequirementId, isRequirementId, REQUIREMENT_FILE_PATTERN, requirementIdNumber } from "./requirement-id.mjs";
+import { isRequirementState, missingReadyFields, transitionKind } from "./lifecycle.mjs";
 
 /**
  * @typedef {object} Requirement
@@ -10,6 +11,11 @@ import { formatRequirementId, isRequirementId, REQUIREMENT_FILE_PATTERN, require
  * @property {string} title
  * @property {string} problem
  * @property {string} state
+ * @property {string[]} acceptanceCriteria
+ * @property {string[]} nonGoals
+ * @property {string[]} taskDrafts
+ * @property {string[]} dependencies
+ * @property {string[]} risks
  * @property {number} revision
  * @property {string} createdAt
  * @property {string} updatedAt
@@ -73,7 +79,20 @@ export class RequirementStore {
       const id = await this.nextId();
       const now = new Date().toISOString();
       /** @type {Requirement} */
-      const requirement = { id, title, problem, state: "inbox", revision: 1, createdAt: now, updatedAt: now };
+      const requirement = {
+        id,
+        title,
+        problem,
+        state: "inbox",
+        acceptanceCriteria: [],
+        nonGoals: [],
+        taskDrafts: [],
+        dependencies: [],
+        risks: [],
+        revision: 1,
+        createdAt: now,
+        updatedAt: now,
+      };
       const event = {
         eventId: randomUUID(),
         type: "requirement.created",
@@ -90,7 +109,7 @@ export class RequirementStore {
 
   /**
    * @param {string} id
-   * @param {{title?: string, problem?: string, expectedRevision: number, actor?: string, reason?: string}} input
+   * @param {{title?: string, problem?: string, acceptanceCriteria?: string[], nonGoals?: string[], taskDrafts?: string[], dependencies?: string[], risks?: string[], expectedRevision: number, actor?: string, reason?: string}} input
    * @returns {Promise<Requirement>}
    */
   async update(id, input) {
@@ -106,8 +125,13 @@ export class RequirementStore {
       }
       const title = input.title === undefined ? current.title : requiredText(input.title, "title");
       const problem = input.problem === undefined ? current.problem : requiredText(input.problem, "problem");
+      const acceptanceCriteria = input.acceptanceCriteria === undefined ? current.acceptanceCriteria : stringList(input.acceptanceCriteria, "acceptanceCriteria");
+      const nonGoals = input.nonGoals === undefined ? current.nonGoals : stringList(input.nonGoals, "nonGoals");
+      const taskDrafts = input.taskDrafts === undefined ? current.taskDrafts : stringList(input.taskDrafts, "taskDrafts");
+      const dependencies = input.dependencies === undefined ? current.dependencies : stringList(input.dependencies, "dependencies");
+      const risks = input.risks === undefined ? current.risks : stringList(input.risks, "risks");
       const now = new Date().toISOString();
-      const requirement = { ...current, title, problem, revision: current.revision + 1, updatedAt: now };
+      const requirement = { ...current, title, problem, acceptanceCriteria, nonGoals, taskDrafts, dependencies, risks, revision: current.revision + 1, updatedAt: now };
       const event = {
         eventId: randomUUID(),
         type: "requirement.updated",
@@ -116,15 +140,97 @@ export class RequirementStore {
         actor: input.actor || "user",
         reason: input.reason || "",
         at: now,
-        data: { title, problem },
+        data: { title, problem, acceptanceCriteria, nonGoals, taskDrafts, dependencies, risks },
       };
       await this.commit(requirement, event, previousSource);
       return requirement;
     });
   }
 
-  /** @returns {Promise<Requirement[]>} */
-  async list() {
+  /**
+   * @param {string} id
+   * @param {{expectedRevision: number, actor?: string, reason?: string}} input
+   */
+  async archive(id, input) {
+    await this.init();
+    return this.withLock(async () => {
+      const current = await this.get(id);
+      const previousSource = await readFile(this.requirementPath(id), "utf8");
+      if (input.actor !== "user") throw new DomainError("APPROVAL_REQUIRED", "archive requires an explicit user action", 403);
+      if (current.state === "archived") throw new DomainError("INVALID_TRANSITION", "Requirement is already archived", 409);
+      if (!Number.isSafeInteger(input.expectedRevision)) throw new DomainError("VALIDATION_ERROR", "expectedRevision is required", 400);
+      if (input.expectedRevision !== current.revision) {
+        throw new DomainError("REVISION_CONFLICT", "Requirement has changed since it was read", 409, { requirement: current });
+      }
+      const reason = input.reason || "";
+      if (typeof reason !== "string") throw new DomainError("VALIDATION_ERROR", "reason must be a string", 400);
+      const now = new Date().toISOString();
+      const requirement = { ...current, state: "archived", revision: current.revision + 1, updatedAt: now };
+      const event = {
+        eventId: randomUUID(),
+        type: "requirement.archived",
+        requirementId: id,
+        revision: requirement.revision,
+        actor: "user",
+        reason,
+        at: now,
+        data: { from: current.state },
+      };
+      await this.commit(requirement, event, previousSource);
+      return requirement;
+    });
+  }
+
+  /**
+   * @param {string} id
+   * @param {{to: string, expectedRevision: number, actor?: string, reason?: string, confirmed?: boolean}} input
+   */
+  async transition(id, input) {
+    await this.init();
+    return this.withLock(async () => {
+      const current = await this.get(id);
+      const previousSource = await readFile(this.requirementPath(id), "utf8");
+      if (!Number.isSafeInteger(input.expectedRevision)) {
+        throw new DomainError("VALIDATION_ERROR", "expectedRevision is required", 400);
+      }
+      if (input.expectedRevision !== current.revision) {
+        throw new DomainError("REVISION_CONFLICT", "Requirement has changed since it was read", 409, { requirement: current });
+      }
+      const kind = transitionKind(current.state, input.to);
+      if (!kind) throw new DomainError("INVALID_TRANSITION", `Cannot transition ${current.state} to ${input.to}`, 409);
+      const reason = input.reason || "";
+      if (typeof reason !== "string") throw new DomainError("VALIDATION_ERROR", "reason must be a string", 400);
+      if (kind === "backward" && !reason.trim()) {
+        throw new DomainError("REASON_REQUIRED", "A reason is required when moving a requirement backward", 400);
+      }
+      if (input.to === "ready") {
+        if (input.actor !== "user" || input.confirmed !== true) {
+          throw new DomainError("APPROVAL_REQUIRED", "ready requires explicit user confirmation", 403);
+        }
+        const missing = missingReadyFields(current);
+        if (missing.length) throw new DomainError("MISSING_READY_FIELDS", "Requirement is not ready", 422, { missing });
+      }
+
+      const now = new Date().toISOString();
+      const actor = input.actor || "user";
+      const requirement = { ...current, state: input.to, revision: current.revision + 1, updatedAt: now };
+      const event = {
+        eventId: randomUUID(),
+        type: "requirement.transitioned",
+        requirementId: id,
+        revision: requirement.revision,
+        actor,
+        reason,
+        at: now,
+        data: { from: current.state, to: input.to },
+      };
+      await this.commit(requirement, event, previousSource);
+      return requirement;
+    });
+  }
+
+  /** @param {{includeArchived?: boolean}} [options] @returns {Promise<Requirement[]>} */
+  async list(options = {}) {
     let files;
     try {
       files = (await readdir(this.requirementsDir)).filter((file) => REQUIREMENT_FILE_PATTERN.test(file));
@@ -136,7 +242,7 @@ export class RequirementStore {
       const source = await readFile(join(this.requirementsDir, file), "utf8");
       return parseRequirement(source, file.slice(0, -3));
     }));
-    return requirements.sort((a, b) => a.id.localeCompare(b.id));
+    return requirements.filter((item) => options.includeArchived || item.state !== "archived").sort((a, b) => a.id.localeCompare(b.id));
   }
 
   /**
@@ -179,7 +285,7 @@ export class RequirementStore {
   }
 
   async nextId() {
-    const existing = await this.list();
+    const existing = await this.list({ includeArchived: true });
     const highestExisting = existing.reduce((highest, item) => Math.max(highest, requirementIdNumber(item.id) + 1), 1);
     let allocated = 1;
     try {
@@ -263,7 +369,28 @@ export class RequirementStore {
 
 /** @param {Requirement} requirement */
 function serializeRequirement(requirement) {
-  return `---\nid: ${requirement.id}\ntitle: ${JSON.stringify(requirement.title)}\nstate: ${requirement.state}\nrevision: ${requirement.revision}\ncreatedAt: ${JSON.stringify(requirement.createdAt)}\nupdatedAt: ${JSON.stringify(requirement.updatedAt)}\n---\n\n# ${requirement.title}\n\n## Problem\n\n${requirement.problem.trim()}\n`;
+  return [
+    "---",
+    `id: ${requirement.id}`,
+    `title: ${JSON.stringify(requirement.title)}`,
+    `state: ${requirement.state}`,
+    `acceptanceCriteria: ${JSON.stringify(requirement.acceptanceCriteria)}`,
+    `nonGoals: ${JSON.stringify(requirement.nonGoals)}`,
+    `taskDrafts: ${JSON.stringify(requirement.taskDrafts)}`,
+    `dependencies: ${JSON.stringify(requirement.dependencies)}`,
+    `risks: ${JSON.stringify(requirement.risks)}`,
+    `revision: ${requirement.revision}`,
+    `createdAt: ${JSON.stringify(requirement.createdAt)}`,
+    `updatedAt: ${JSON.stringify(requirement.updatedAt)}`,
+    "---",
+    "",
+    `# ${requirement.title}`,
+    "",
+    "## Problem",
+    "",
+    requirement.problem.trim(),
+    "",
+  ].join("\n");
 }
 
 /**
@@ -291,7 +418,12 @@ function parseRequirement(source, expectedId) {
     const revision = Number(fields.revision);
     const createdAt = JSON.parse(fields.createdAt);
     const updatedAt = JSON.parse(fields.updatedAt);
-    if (id !== expectedId || state !== "inbox" || !Number.isSafeInteger(revision) || revision < 1) {
+    const acceptanceCriteria = parseStringList(fields.acceptanceCriteria, "acceptanceCriteria");
+    const nonGoals = parseStringList(fields.nonGoals, "nonGoals");
+    const taskDrafts = parseStringList(fields.taskDrafts, "taskDrafts");
+    const dependencies = parseStringList(fields.dependencies, "dependencies");
+    const risks = parseStringList(fields.risks, "risks");
+    if (id !== expectedId || !isRequirementState(state) || !Number.isSafeInteger(revision) || revision < 1) {
       throw new Error("Invalid requirement fields");
     }
     return {
@@ -299,6 +431,11 @@ function parseRequirement(source, expectedId) {
       title: requiredText(title, "title"),
       problem: requiredText(problem, "problem"),
       state,
+      acceptanceCriteria,
+      nonGoals,
+      taskDrafts,
+      dependencies,
+      risks,
       revision,
       createdAt: requiredText(createdAt, "createdAt"),
       updatedAt: requiredText(updatedAt, "updatedAt"),
@@ -312,6 +449,19 @@ function parseRequirement(source, expectedId) {
 /** @param {string} id */
 function assertId(id) {
   if (!isRequirementId(id)) throw new DomainError("INVALID_ID", "Requirement ID must look like REQ-0001", 400);
+}
+
+/** @param {string | undefined} source @param {string} field */
+function parseStringList(source, field) {
+  return source === undefined ? [] : stringList(JSON.parse(source), field);
+}
+
+/** @param {unknown} value @param {string} field @returns {string[]} */
+function stringList(value, field) {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string" || !item.trim())) {
+    throw new DomainError("VALIDATION_ERROR", `${field} must be an array of non-empty strings`, 400);
+  }
+  return value.map((item) => item.trim());
 }
 
 /** @param {unknown} error */

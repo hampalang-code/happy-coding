@@ -2,7 +2,7 @@
 
 一个本地优先的需求管理骨架：Node.js 公开 API、CLI、Agent Skill 和 HTML 三栏工作台共享同一份 Markdown/YAML 事实源与 JSONL 事件历史。
 
-当前提交对应 GitHub Issue #2，只包含创建、列表、查看和编辑 `inbox` 需求。后续生命周期、证据采集、反馈分类和 GitHub 同步由后续工单交付。
+当前实现对应 GitHub Issues #2 和 #3：支持创建、列表、查看和编辑需求，补齐验收标准、非目标、任务草案、依赖与风险，沿 `inbox → triaged → clarified → planned → ready` 推进，并由用户确认 `ready` 或归档。后续执行状态、证据采集、反馈分类和 GitHub 同步由后续工单交付。
 
 ## 运行
 
@@ -27,6 +27,15 @@ node src/cli.mjs update REQ-0001 --title "新的标题" --revision 1 --reason "�
 ```
 
 数据命令向 stdout 输出 JSON。需求保存在当前项目的 `.requirements/` 中；锁、临时文件、缓存、原始日志和本地配置由该目录内的忽略规则排除。
+
+澄清字段可通过重复的 `--acceptance-criteria`、`--non-goal`、`--task`、`--dependency` 和 `--risk` 参数写入。状态迁移使用 `transition`，归档使用 `archive`；两者都要求当前修订号。`ready` 和归档只能由用户明确执行，Agent 不得代确认。
+
+```sh
+node src/cli.mjs transition REQ-0001 triaged --revision 2 --actor agent --reason "确认需求有效"
+node src/cli.mjs transition REQ-0001 ready --revision 5 --actor user --confirm --reason "字段完整"
+node src/cli.mjs archive REQ-0001 --revision 6 --actor user --reason "不再执行"
+node src/cli.mjs list --all
+```
 
 ## 验证
 

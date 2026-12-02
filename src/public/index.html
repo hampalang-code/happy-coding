@@ -35,7 +35,7 @@
   </header>
 
   <div class="app-error" id="app-error" role="alert" hidden>
-    <div><strong>无法读取本地需求</strong><span id="app-error-message"></span></div>
+    <div><strong>本地操作未完成</strong><span id="app-error-message"></span></div>
     <button class="button secondary" id="retry" type="button">重新连接</button>
   </div>
 
@@ -76,7 +76,10 @@
       <article id="detail-content" hidden>
         <div class="detail-topline">
           <div class="identity"><span class="requirement-id" id="detail-id"></span><span class="state-badge" id="detail-state"></span></div>
-          <button class="button secondary" id="edit-requirement" type="button">编辑需求</button>
+          <div class="detail-actions">
+            <button class="button secondary" id="edit-requirement" type="button">编辑需求</button>
+            <button class="button secondary" id="archive-requirement" type="button">归档需求</button>
+          </div>
         </div>
         <h2 class="detail-title" id="detail-title"></h2>
         <section class="problem-section" aria-labelledby="problem-heading">
@@ -88,12 +91,34 @@
           <div><dt>创建时间</dt><dd id="detail-created"></dd></div>
           <div><dt>最近更新</dt><dd id="detail-updated"></dd></div>
         </dl>
+        <section class="clarification-grid" aria-label="澄清与计划字段">
+          <div><h3>验收标准</h3><ul id="view-acceptanceCriteria"></ul></div>
+          <div><h3>非目标</h3><ul id="view-nonGoals"></ul></div>
+          <div><h3>任务草案</h3><ul id="view-taskDrafts"></ul></div>
+          <div><h3>依赖</h3><ul id="view-dependencies"></ul></div>
+          <div><h3>风险</h3><ul id="view-risks"></ul></div>
+        </section>
+        <section class="lifecycle-actions" aria-label="生命周期操作">
+          <p class="ready-status" id="ready-missing" role="status" hidden></p>
+          <div class="transition-actions" id="transition-actions"></div>
+        </section>
         <form class="edit-form" id="edit-form" aria-label="编辑需求" hidden>
           <div class="form-heading"><h3>修订本地事实</h3><span>保存后修订号递增</span></div>
           <label for="edit-title">需求标题</label>
           <input id="edit-title" name="title" required maxlength="160" autocomplete="off">
           <label for="edit-problem">问题陈述</label>
           <textarea id="edit-problem" name="problem" required rows="6"></textarea>
+          <p class="field-hint">以下列表字段均为每行一条；空行会被忽略。</p>
+          <label for="edit-acceptanceCriteria">验收标准</label>
+          <textarea id="edit-acceptanceCriteria" name="acceptanceCriteria" rows="3"></textarea>
+          <label for="edit-nonGoals">非目标</label>
+          <textarea id="edit-nonGoals" name="nonGoals" rows="3"></textarea>
+          <label for="edit-taskDrafts">任务草案</label>
+          <textarea id="edit-taskDrafts" name="taskDrafts" rows="3"></textarea>
+          <label for="edit-dependencies">依赖</label>
+          <textarea id="edit-dependencies" name="dependencies" rows="3"></textarea>
+          <label for="edit-risks">风险</label>
+          <textarea id="edit-risks" name="risks" rows="3"></textarea>
           <p class="form-error" id="edit-error" role="alert" hidden></p>
           <div class="form-actions">
             <button class="button secondary" id="cancel-edit" type="button">取消</button>
@@ -136,6 +161,28 @@
         <button class="button primary" id="submit-create" type="submit">创建需求</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog class="create-dialog" id="ready-dialog" aria-labelledby="ready-title">
+    <p class="section-kicker">HUMAN GATE</p>
+    <h2 id="ready-title">确认需求可以执行</h2>
+    <p class="dialog-intro">核心已确认字段完整。你的确认会作为独立事件写入历史；Agent 不能代替你完成这一步。</p>
+    <div class="form-actions">
+      <button class="button secondary" id="cancel-ready" type="button">返回检查</button>
+      <button class="button primary" id="confirm-ready" type="button">确认 ready</button>
+    </div>
+  </dialog>
+
+  <dialog class="create-dialog" id="archive-dialog" aria-labelledby="archive-title">
+    <p class="section-kicker">ARCHIVE</p>
+    <h2 id="archive-title">确认归档需求</h2>
+    <p class="dialog-intro">需求会退出活动队列，但正文、修订和事件历史仍然保留。</p>
+    <label for="archive-reason">归档原因</label>
+    <textarea id="archive-reason" rows="3">不再执行</textarea>
+    <div class="form-actions">
+      <button class="button secondary" id="cancel-archive" type="button">取消</button>
+      <button class="button primary" id="confirm-archive" type="button">确认归档</button>
+    </div>
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

@@ -7,9 +7,9 @@
   "scripts": {
     "start": "node src/cli.mjs serve",
     "test": "node --test test/*.test.mjs",
-    "test:api": "node --test test/api.test.mjs",
+    "test:api": "node --test test/api.test.mjs test/lifecycle.test.mjs test/review-regression.test.mjs",
     "test:cli": "node --test test/cli.test.mjs",
-    "test:browser": "node --test test/browser.test.mjs",
+    "test:browser": "node --test test/browser.test.mjs test/lifecycle-browser.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "engines": {

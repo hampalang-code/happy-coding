@@ -4,6 +4,11 @@
  * @property {string} title
  * @property {string} problem
  * @property {string} state
+ * @property {string[]} acceptanceCriteria
+ * @property {string[]} nonGoals
+ * @property {string[]} taskDrafts
+ * @property {string[]} dependencies
+ * @property {string[]} risks
  * @property {number} revision
  * @property {string} createdAt
  * @property {string} updatedAt
@@ -14,15 +19,26 @@
  * @property {number} revision
  * @property {string} at
  * @property {string} [reason]
+ * @property {{from?: string, to?: string}} [data]
+ *
+ * @typedef {object} TransitionAction
+ * @property {string} to
+ * @property {"forward" | "backward"} kind
+ * @property {boolean} requiresConfirmation
+ * @property {boolean} requiresReason
+ * @property {string[]} missingFields
+ *
+ * @typedef {{canArchive: boolean, transitions: TransitionAction[]}} RequirementActions
  *
  * @typedef {Error & {code?: string}} UiError
  */
 
-/** @type {{requirements: Requirement[], selected: Requirement | null, events: RequirementEvent[]}} */
+/** @type {{requirements: Requirement[], selected: Requirement | null, events: RequirementEvent[], actions: RequirementActions}} */
 const state = {
   requirements: [],
   selected: null,
   events: [],
+  actions: { canArchive: false, transitions: [] },
 };
 
 const elements = {
@@ -50,6 +66,13 @@ const elements = {
   editForm: query("#edit-form", HTMLFormElement),
   editError: query("#edit-error", HTMLElement),
   saveEdit: query("#save-edit", HTMLButtonElement),
+  archiveRequirement: query("#archive-requirement", HTMLButtonElement),
+  readyMissing: query("#ready-missing", HTMLElement),
+  transitionActions: query("#transition-actions", HTMLDivElement),
+  readyDialog: query("#ready-dialog", HTMLDialogElement),
+  archiveDialog: query("#archive-dialog", HTMLDialogElement),
+  confirmReady: query("#confirm-ready", HTMLButtonElement),
+  confirmArchive: query("#confirm-archive", HTMLButtonElement),
   toast: query("#toast", HTMLElement),
 };
 
@@ -103,6 +126,7 @@ async function refresh(selectId = state.selected?.id) {
     else {
       state.selected = null;
       state.events = [];
+      state.actions = { canArchive: false, transitions: [] };
       renderDetail();
       renderEvents();
     }
@@ -116,12 +140,13 @@ async function refresh(selectId = state.selected?.id) {
 /** @param {string} id */
 async function selectRequirement(id) {
   try {
-    const [{ requirement }, { events }] = await Promise.all([
+    const [{ requirement, actions }, { events }] = await Promise.all([
       request(`/api/requirements/${id}`),
       request(`/api/requirements/${id}/events`),
     ]);
     state.selected = requirement;
     state.events = events;
+    state.actions = actions;
     renderQueue();
     renderDetail();
     renderEvents();
@@ -168,7 +193,11 @@ function renderDetail() {
   const requirement = state.selected;
   elements.detailEmpty.hidden = Boolean(requirement);
   elements.detailContent.hidden = !requirement;
-  if (!requirement) return;
+  if (!requirement) {
+    elements.transitionActions.replaceChildren();
+    elements.readyMissing.hidden = true;
+    return;
+  }
   elements.detailId.textContent = requirement.id;
   elements.detailState.textContent = requirement.state;
   elements.detailTitle.textContent = requirement.title;
@@ -178,6 +207,118 @@ function renderDetail() {
   elements.detailUpdated.textContent = formatTime(requirement.updatedAt);
   elements.editForm.hidden = true;
   elements.editError.hidden = true;
+  renderClarificationFields();
+  renderLifecycleActions();
+}
+
+/** @type {Record<string, string>} */
+const fieldLabels = {
+  acceptanceCriteria: "验收标准",
+  nonGoals: "非目标",
+  taskDrafts: "任务草案",
+  dependencies: "依赖",
+  risks: "风险",
+};
+
+function renderClarificationFields() {
+  if (!state.selected) return;
+  for (const field of /** @type {const} */ (["acceptanceCriteria", "nonGoals", "taskDrafts", "dependencies", "risks"])) {
+    const list = query(`#view-${field}`, HTMLUListElement);
+    list.replaceChildren();
+    const values = state.selected[field];
+    if (values.length === 0) {
+      const empty = document.createElement("li");
+      empty.className = "field-empty";
+      empty.textContent = "尚未填写";
+      list.append(empty);
+    } else {
+      for (const value of values) {
+        const item = document.createElement("li");
+        item.textContent = value;
+        list.append(item);
+      }
+    }
+  }
+}
+
+function renderLifecycleActions() {
+  elements.archiveRequirement.hidden = !state.actions.canArchive;
+  elements.transitionActions.replaceChildren();
+  const readyAction = state.actions.transitions.find((action) => action.to === "ready");
+  elements.readyMissing.hidden = !readyAction;
+  if (readyAction) {
+    elements.readyMissing.textContent = readyAction.missingFields.length
+      ? `进入 ready 前仍需补齐：${readyAction.missingFields.map((field) => fieldLabels[field] || field).join("、")}。`
+      : "所有 ready 字段已齐备，等待用户确认。";
+  }
+
+  for (const action of state.actions.transitions) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = action.to === "ready" ? "button primary" : "button secondary";
+    button.textContent = action.to === "ready" ? "确认进入 ready" : action.kind === "backward" ? `退回 ${action.to}` : `进入 ${action.to}`;
+    button.disabled = action.missingFields.length > 0;
+    button.addEventListener("click", async () => {
+      if (action.requiresConfirmation) {
+        showDialog(elements.readyDialog);
+        return;
+      }
+      let reason = `HTML 工作台进入 ${action.to}`;
+      if (action.requiresReason) {
+        const input = window.prompt("请输入回退原因；事件历史会保留这条原因。", "");
+        if (input === null || !input.trim()) return;
+        reason = input.trim();
+      }
+      button.disabled = true;
+      await performTransition(action.to, false, reason);
+    });
+    elements.transitionActions.append(button);
+  }
+}
+
+/**
+ * @param {string} to
+ * @param {boolean} confirmed
+ * @param {string} reason
+ * @returns {Promise<boolean>}
+ */
+async function performTransition(to, confirmed, reason) {
+  if (!state.selected) return false;
+  const id = state.selected.id;
+  try {
+    const { requirement } = await request(`/api/requirements/${id}/transitions`, {
+      method: "POST",
+      body: JSON.stringify({ to, expectedRevision: state.selected.revision, actor: "user", confirmed, reason }),
+    });
+    await refresh(requirement.id);
+    showToast(to === "ready" ? "用户已确认 ready" : `需求已进入 ${to}`);
+    return true;
+  } catch (error) {
+    showAppError(error);
+    return false;
+  }
+}
+
+/** @returns {Promise<boolean>} */
+async function archiveSelected() {
+  if (!state.selected) return false;
+  const id = state.selected.id;
+  try {
+    await request(`/api/requirements/${id}/archive`, {
+      method: "POST",
+      body: JSON.stringify({
+        expectedRevision: state.selected.revision,
+        actor: "user",
+        reason: query("#archive-reason", HTMLTextAreaElement).value.trim(),
+      }),
+    });
+    await refresh();
+    showToast(`${id} 已归档，历史仍可查询`);
+    return true;
+  } catch (error) {
+    showAppError(error);
+    return false;
+  }
 }
 
 function renderEvents() {
@@ -193,7 +334,11 @@ function renderEvents() {
     type.textContent = event.type;
     const title = document.createElement("div");
     title.className = "event-title";
-    title.textContent = event.type === "requirement.created" ? "需求已创建" : "需求已修订";
+    title.textContent = event.type === "requirement.created"
+      ? "需求已创建"
+      : event.type === "requirement.transitioned"
+        ? `状态迁移：${event.data?.from || "未知"} → ${event.data?.to || "未知"}`
+        : event.type === "requirement.archived" ? "需求已归档" : "需求已修订";
     const meta = document.createElement("div");
     meta.className = "event-meta";
     meta.textContent = `${event.actor} · 修订 ${event.revision} · ${formatTime(event.at)}`;
@@ -208,24 +353,34 @@ function renderEvents() {
   }
 }
 
+/** @param {HTMLDialogElement} dialog */
+function showDialog(dialog) {
+  dialog.classList.remove("is-closing");
+  dialog.showModal();
+}
+
 function openCreateDialog() {
   elements.createError.hidden = true;
-  elements.createDialog.classList.remove("is-closing");
-  elements.createDialog.showModal();
+  showDialog(elements.createDialog);
   query("#create-title-input", HTMLInputElement).focus();
 }
 
-function closeCreateDialog() {
-  if (!elements.createDialog.open) return;
+/** @param {HTMLDialogElement} dialog */
+function closeDialog(dialog) {
+  if (!dialog.open) return;
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    elements.createDialog.close();
+    dialog.close();
     return;
   }
-  elements.createDialog.classList.add("is-closing");
+  dialog.classList.add("is-closing");
   setTimeout(() => {
-    elements.createDialog.classList.remove("is-closing");
-    elements.createDialog.close();
+    dialog.classList.remove("is-closing");
+    dialog.close();
   }, 150);
+}
+
+function closeCreateDialog() {
+  closeDialog(elements.createDialog);
 }
 
 /** @param {unknown} error */
@@ -253,6 +408,12 @@ function formatTime(value) {
   return new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "medium" }).format(new Date(value));
 }
 
+/** @param {FormData} form @param {string} field */
+function formLines(form, field) {
+  const value = form.get(field);
+  return typeof value === "string" ? value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean) : [];
+}
+
 /** @param {unknown} value @returns {UiError} */
 function toUiError(value) {
   return value instanceof Error ? value : new Error(String(value));
@@ -264,10 +425,12 @@ for (const id of ["#new-requirement", "#empty-create"]) {
 for (const id of ["#close-create", "#cancel-create"]) {
   query(id, HTMLElement).addEventListener("click", closeCreateDialog);
 }
-elements.createDialog.addEventListener("cancel", (event) => {
-  event.preventDefault();
-  closeCreateDialog();
-});
+for (const dialog of [elements.createDialog, elements.readyDialog, elements.archiveDialog]) {
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    closeDialog(dialog);
+  });
+}
 query("#retry", HTMLElement).addEventListener("click", () => refresh());
 
 elements.createForm.addEventListener("submit", async (event) => {
@@ -298,6 +461,9 @@ query("#edit-requirement", HTMLElement).addEventListener("click", () => {
   if (!state.selected) return;
   query("#edit-title", HTMLInputElement).value = state.selected.title;
   query("#edit-problem", HTMLTextAreaElement).value = state.selected.problem;
+  for (const field of /** @type {const} */ (["acceptanceCriteria", "nonGoals", "taskDrafts", "dependencies", "risks"])) {
+    query(`#edit-${field}`, HTMLTextAreaElement).value = state.selected[field].join("\n");
+  }
   elements.editError.hidden = true;
   elements.editForm.hidden = false;
   query("#edit-title", HTMLInputElement).focus();
@@ -305,6 +471,25 @@ query("#edit-requirement", HTMLElement).addEventListener("click", () => {
 
 query("#cancel-edit", HTMLElement).addEventListener("click", () => {
   elements.editForm.hidden = true;
+});
+
+elements.archiveRequirement.addEventListener("click", () => {
+  showDialog(elements.archiveDialog);
+  query("#archive-reason", HTMLTextAreaElement).focus();
+});
+query("#cancel-ready", HTMLElement).addEventListener("click", () => closeDialog(elements.readyDialog));
+query("#cancel-archive", HTMLElement).addEventListener("click", () => closeDialog(elements.archiveDialog));
+elements.confirmReady.addEventListener("click", async () => {
+  elements.confirmReady.disabled = true;
+  const succeeded = await performTransition("ready", true, "字段完整，用户确认可以执行");
+  if (succeeded) closeDialog(elements.readyDialog);
+  elements.confirmReady.disabled = false;
+});
+elements.confirmArchive.addEventListener("click", async () => {
+  elements.confirmArchive.disabled = true;
+  const succeeded = await archiveSelected();
+  if (succeeded) closeDialog(elements.archiveDialog);
+  elements.confirmArchive.disabled = false;
 });
 
 elements.editForm.addEventListener("submit", async (event) => {
@@ -320,6 +505,11 @@ elements.editForm.addEventListener("submit", async (event) => {
       body: JSON.stringify({
         title: form.get("title"),
         problem: form.get("problem"),
+        acceptanceCriteria: formLines(form, "acceptanceCriteria"),
+        nonGoals: formLines(form, "nonGoals"),
+        taskDrafts: formLines(form, "taskDrafts"),
+        dependencies: formLines(form, "dependencies"),
+        risks: formLines(form, "risks"),
         expectedRevision: state.selected.revision,
         actor: "user",
         reason: "HTML 工作台修订",

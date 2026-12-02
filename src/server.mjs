@@ -3,9 +3,12 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { DomainError, RequirementStore } from "./store.mjs";
 import { REQUIREMENT_ID_SOURCE } from "./requirement-id.mjs";
+import { availableActions } from "./lifecycle.mjs";
 
 const requirementRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})$`);
 const eventsRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/events$`);
+const transitionRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/transitions$`);
+const archiveRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/archive$`);
 
 /** @type {Record<string, [string, string]>} */
 const publicFiles = {
@@ -36,7 +39,7 @@ export async function startHttpServer(options = {}) {
         return send(response, 200, { status: "ok" });
       }
       if (request.method === "GET" && url.pathname === "/api/requirements") {
-        return send(response, 200, { requirements: await store.list() });
+        return send(response, 200, { requirements: await store.list({ includeArchived: url.searchParams.get("includeArchived") === "true" }) });
       }
       if (request.method === "POST" && url.pathname === "/api/requirements") {
         const input = await readJson(request);
@@ -44,7 +47,8 @@ export async function startHttpServer(options = {}) {
       }
       const match = url.pathname.match(requirementRoute);
       if (request.method === "GET" && match) {
-        return send(response, 200, { requirement: await store.get(match[1]) });
+        const requirement = await store.get(match[1]);
+        return send(response, 200, { requirement, actions: availableActions(requirement) });
       }
       if (request.method === "PATCH" && match) {
         const input = await readJson(request);
@@ -53,6 +57,16 @@ export async function startHttpServer(options = {}) {
       const eventsMatch = url.pathname.match(eventsRoute);
       if (request.method === "GET" && eventsMatch) {
         return send(response, 200, { events: await store.events(eventsMatch[1]) });
+      }
+      const transitionMatch = url.pathname.match(transitionRoute);
+      if (request.method === "POST" && transitionMatch) {
+        const input = await readJson(request);
+        return send(response, 200, { requirement: await store.transition(transitionMatch[1], input) });
+      }
+      const archiveMatch = url.pathname.match(archiveRoute);
+      if (request.method === "POST" && archiveMatch) {
+        const input = await readJson(request);
+        return send(response, 200, { requirement: await store.archive(archiveMatch[1], input) });
       }
       return send(response, 404, { error: { code: "NOT_FOUND", message: "Route not found" } });
     } catch (error) {
