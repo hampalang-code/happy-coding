@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { open, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { formatRequirementId, isRequirementId, REQUIREMENT_FILE_PATTERN, requirementIdNumber } from "./requirement-id.mjs";
 
 /**
  * @typedef {object} Requirement
@@ -73,8 +74,7 @@ export class RequirementStore {
       const now = new Date().toISOString();
       /** @type {Requirement} */
       const requirement = { id, title, problem, state: "inbox", revision: 1, createdAt: now, updatedAt: now };
-      await this.writeAtomic(this.requirementPath(id), serializeRequirement(requirement));
-      await this.appendEvent({
+      const event = {
         eventId: randomUUID(),
         type: "requirement.created",
         requirementId: id,
@@ -82,7 +82,8 @@ export class RequirementStore {
         actor: input.actor || "user",
         at: now,
         data: { title, problem },
-      });
+      };
+      await this.commit(requirement, event, null);
       return requirement;
     });
   }
@@ -96,6 +97,7 @@ export class RequirementStore {
     await this.init();
     return this.withLock(async () => {
       const current = await this.get(id);
+      const previousSource = await readFile(this.requirementPath(id), "utf8");
       if (!Number.isSafeInteger(input.expectedRevision)) {
         throw new DomainError("VALIDATION_ERROR", "expectedRevision is required", 400);
       }
@@ -106,8 +108,7 @@ export class RequirementStore {
       const problem = input.problem === undefined ? current.problem : requiredText(input.problem, "problem");
       const now = new Date().toISOString();
       const requirement = { ...current, title, problem, revision: current.revision + 1, updatedAt: now };
-      await this.writeAtomic(this.requirementPath(id), serializeRequirement(requirement));
-      await this.appendEvent({
+      const event = {
         eventId: randomUUID(),
         type: "requirement.updated",
         requirementId: id,
@@ -116,15 +117,21 @@ export class RequirementStore {
         reason: input.reason || "",
         at: now,
         data: { title, problem },
-      });
+      };
+      await this.commit(requirement, event, previousSource);
       return requirement;
     });
   }
 
   /** @returns {Promise<Requirement[]>} */
   async list() {
-    await this.init();
-    const files = (await readdir(this.requirementsDir)).filter((file) => /^REQ-\d{4}\.md$/.test(file));
+    let files;
+    try {
+      files = (await readdir(this.requirementsDir)).filter((file) => REQUIREMENT_FILE_PATTERN.test(file));
+    } catch (error) {
+      if (errorCode(error) === "ENOENT") return [];
+      throw error;
+    }
     const requirements = await Promise.all(files.map(async (file) => {
       const source = await readFile(join(this.requirementsDir, file), "utf8");
       return parseRequirement(source, file.slice(0, -3));
@@ -137,7 +144,6 @@ export class RequirementStore {
    * @returns {Promise<Requirement>}
    */
   async get(id) {
-    await this.init();
     try {
       return parseRequirement(await readFile(this.requirementPath(id), "utf8"), id);
     } catch (error) {
@@ -174,7 +180,7 @@ export class RequirementStore {
 
   async nextId() {
     const existing = await this.list();
-    const highestExisting = existing.reduce((highest, item) => Math.max(highest, Number(item.id.slice(4)) + 1), 1);
+    const highestExisting = existing.reduce((highest, item) => Math.max(highest, requirementIdNumber(item.id) + 1), 1);
     let allocated = 1;
     try {
       allocated = Number(await readFile(this.sequencePath, "utf8"));
@@ -183,12 +189,40 @@ export class RequirementStore {
     }
     const next = Math.max(highestExisting, Number.isSafeInteger(allocated) ? allocated : 1);
     await this.writeAtomic(this.sequencePath, `${next + 1}\n`);
-    return `REQ-${String(next).padStart(4, "0")}`;
+    return formatRequirementId(next);
   }
 
-  /** @param {{requirementId: string} & Record<string, unknown>} event */
-  async appendEvent(event) {
-    await writeFile(this.eventsPath(event.requirementId), `${JSON.stringify(event)}\n`, { flag: "a" });
+  /**
+   * @param {Requirement} requirement
+   * @param {{requirementId: string} & Record<string, unknown>} event
+   * @param {string | null} previousRequirement
+   */
+  async commit(requirement, event, previousRequirement) {
+    const requirementPath = this.requirementPath(requirement.id);
+    const eventsPath = this.eventsPath(requirement.id);
+    let previousEvents = "";
+    let eventsExisted = true;
+    try {
+      previousEvents = await readFile(eventsPath, "utf8");
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") throw error;
+      eventsExisted = false;
+    }
+
+    try {
+      await this.writeAtomic(requirementPath, serializeRequirement(requirement));
+      await this.writeAtomic(eventsPath, `${previousEvents}${JSON.stringify(event)}\n`);
+    } catch (error) {
+      try {
+        if (previousRequirement === null) await rm(requirementPath, { force: true });
+        else await this.writeAtomic(requirementPath, previousRequirement);
+        if (eventsExisted) await this.writeAtomic(eventsPath, previousEvents);
+        else await rm(eventsPath, { force: true });
+      } catch (rollbackError) {
+        throw new AggregateError([error, rollbackError], "Failed to roll back requirement transaction");
+      }
+      throw error;
+    }
   }
 
   /**
@@ -250,7 +284,9 @@ function parseRequirement(source, expectedId) {
   try {
     const id = fields.id;
     const title = JSON.parse(fields.title);
-    const problem = source.slice(match[0].length).split(/## Problem\r?\n\r?\n/)[1]?.trim();
+    const body = source.slice(match[0].length);
+    const problemMarker = /^## Problem\r?\n\r?\n/m.exec(body);
+    const problem = problemMarker ? body.slice(problemMarker.index + problemMarker[0].length).trim() : undefined;
     const state = fields.state;
     const revision = Number(fields.revision);
     const createdAt = JSON.parse(fields.createdAt);
@@ -275,7 +311,7 @@ function parseRequirement(source, expectedId) {
 
 /** @param {string} id */
 function assertId(id) {
-  if (!/^REQ-\d{4}$/.test(id)) throw new DomainError("INVALID_ID", "Requirement ID must look like REQ-0001", 400);
+  if (!isRequirementId(id)) throw new DomainError("INVALID_ID", "Requirement ID must look like REQ-0001", 400);
 }
 
 /** @param {unknown} error */

@@ -2,6 +2,10 @@ import http from "node:http";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { DomainError, RequirementStore } from "./store.mjs";
+import { REQUIREMENT_ID_SOURCE } from "./requirement-id.mjs";
+
+const requirementRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})$`);
+const eventsRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/events$`);
 
 /** @type {Record<string, [string, string]>} */
 const publicFiles = {
@@ -16,7 +20,6 @@ const publicFiles = {
 export async function startHttpServer(options = {}) {
   const cwd = options.cwd || process.cwd();
   const store = new RequirementStore(cwd);
-  await store.init();
 
   const server = http.createServer(async (request, response) => {
     try {
@@ -39,7 +42,7 @@ export async function startHttpServer(options = {}) {
         const input = await readJson(request);
         return send(response, 201, { requirement: await store.create(input) });
       }
-      const match = url.pathname.match(/^\/api\/requirements\/(REQ-\d{4})$/);
+      const match = url.pathname.match(requirementRoute);
       if (request.method === "GET" && match) {
         return send(response, 200, { requirement: await store.get(match[1]) });
       }
@@ -47,7 +50,7 @@ export async function startHttpServer(options = {}) {
         const input = await readJson(request);
         return send(response, 200, { requirement: await store.update(match[1], input) });
       }
-      const eventsMatch = url.pathname.match(/^\/api\/requirements\/(REQ-\d{4})\/events$/);
+      const eventsMatch = url.pathname.match(eventsRoute);
       if (request.method === "GET" && eventsMatch) {
         return send(response, 200, { events: await store.events(eventsMatch[1]) });
       }
