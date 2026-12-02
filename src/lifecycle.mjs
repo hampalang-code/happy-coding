@@ -61,6 +61,29 @@ export function availableActions(requirement) {
   return { canArchive: requirement.state !== "archived", transitions };
 }
 
+/**
+ * @param {import("./store.mjs").Requirement} requirement
+ * @param {{to: string, actor?: string, reason?: string, confirmed?: boolean}} input
+ * @returns {null | {code: string, message: string, status: number, details?: object}}
+ */
+export function validateTransition(requirement, input) {
+  const kind = transitionKind(requirement.state, input.to);
+  if (!kind) return { code: "INVALID_TRANSITION", message: `Cannot transition ${requirement.state} to ${input.to}`, status: 409 };
+  const reason = input.reason || "";
+  if (typeof reason !== "string") return { code: "VALIDATION_ERROR", message: "reason must be a string", status: 400 };
+  if (kind === "backward" && !reason.trim()) {
+    return { code: "REASON_REQUIRED", message: "A reason is required when moving a requirement backward", status: 400 };
+  }
+  if (input.to === "ready") {
+    if (input.actor !== "user" || input.confirmed !== true) {
+      return { code: "APPROVAL_REQUIRED", message: "ready requires explicit user confirmation", status: 403 };
+    }
+    const missing = missingReadyFields(requirement);
+    if (missing.length) return { code: "MISSING_READY_FIELDS", message: "Requirement is not ready", status: 422, details: { missing } };
+  }
+  return null;
+}
+
 /** @param {import("./store.mjs").Requirement} requirement */
 export function missingReadyFields(requirement) {
   const missing = [];

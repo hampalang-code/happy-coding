@@ -3,7 +3,7 @@ import { open, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/p
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { formatRequirementId, isRequirementId, REQUIREMENT_FILE_PATTERN, requirementIdNumber } from "./requirement-id.mjs";
-import { isRequirementState, missingReadyFields, transitionKind } from "./lifecycle.mjs";
+import { isRequirementState, validateTransition } from "./lifecycle.mjs";
 
 /**
  * @typedef {object} Requirement
@@ -109,20 +109,32 @@ export class RequirementStore {
 
   /**
    * @param {string} id
-   * @param {{title?: string, problem?: string, acceptanceCriteria?: string[], nonGoals?: string[], taskDrafts?: string[], dependencies?: string[], risks?: string[], expectedRevision: number, actor?: string, reason?: string}} input
+   * @param {number} expectedRevision
+   * @param {(current: Requirement) => {requirement: Requirement, event: {requirementId: string} & Record<string, unknown>}} mutation
    * @returns {Promise<Requirement>}
    */
-  async update(id, input) {
+  async mutate(id, expectedRevision, mutation) {
     await this.init();
     return this.withLock(async () => {
       const current = await this.get(id);
       const previousSource = await readFile(this.requirementPath(id), "utf8");
-      if (!Number.isSafeInteger(input.expectedRevision)) {
-        throw new DomainError("VALIDATION_ERROR", "expectedRevision is required", 400);
-      }
-      if (input.expectedRevision !== current.revision) {
+      if (!Number.isSafeInteger(expectedRevision)) throw new DomainError("VALIDATION_ERROR", "expectedRevision is required", 400);
+      if (expectedRevision !== current.revision) {
         throw new DomainError("REVISION_CONFLICT", "Requirement has changed since it was read", 409, { requirement: current });
       }
+      const { requirement, event } = mutation(current);
+      await this.commit(requirement, event, previousSource);
+      return requirement;
+    });
+  }
+
+  /**
+   * @param {string} id
+   * @param {{title?: string, problem?: string, acceptanceCriteria?: string[], nonGoals?: string[], taskDrafts?: string[], dependencies?: string[], risks?: string[], expectedRevision: number, actor?: string, reason?: string}} input
+   * @returns {Promise<Requirement>}
+   */
+  async update(id, input) {
+    return this.mutate(id, input.expectedRevision, (current) => {
       const title = input.title === undefined ? current.title : requiredText(input.title, "title");
       const problem = input.problem === undefined ? current.problem : requiredText(input.problem, "problem");
       const acceptanceCriteria = input.acceptanceCriteria === undefined ? current.acceptanceCriteria : stringList(input.acceptanceCriteria, "acceptanceCriteria");
@@ -130,6 +142,8 @@ export class RequirementStore {
       const taskDrafts = input.taskDrafts === undefined ? current.taskDrafts : stringList(input.taskDrafts, "taskDrafts");
       const dependencies = input.dependencies === undefined ? current.dependencies : stringList(input.dependencies, "dependencies");
       const risks = input.risks === undefined ? current.risks : stringList(input.risks, "risks");
+      const reason = input.reason || "";
+      if (typeof reason !== "string") throw new DomainError("VALIDATION_ERROR", "reason must be a string", 400);
       const now = new Date().toISOString();
       const requirement = { ...current, title, problem, acceptanceCriteria, nonGoals, taskDrafts, dependencies, risks, revision: current.revision + 1, updatedAt: now };
       const event = {
@@ -138,12 +152,11 @@ export class RequirementStore {
         requirementId: id,
         revision: requirement.revision,
         actor: input.actor || "user",
-        reason: input.reason || "",
+        reason,
         at: now,
         data: { title, problem, acceptanceCriteria, nonGoals, taskDrafts, dependencies, risks },
       };
-      await this.commit(requirement, event, previousSource);
-      return requirement;
+      return { requirement, event };
     });
   }
 
@@ -152,16 +165,9 @@ export class RequirementStore {
    * @param {{expectedRevision: number, actor?: string, reason?: string}} input
    */
   async archive(id, input) {
-    await this.init();
-    return this.withLock(async () => {
-      const current = await this.get(id);
-      const previousSource = await readFile(this.requirementPath(id), "utf8");
+    return this.mutate(id, input.expectedRevision, (current) => {
       if (input.actor !== "user") throw new DomainError("APPROVAL_REQUIRED", "archive requires an explicit user action", 403);
       if (current.state === "archived") throw new DomainError("INVALID_TRANSITION", "Requirement is already archived", 409);
-      if (!Number.isSafeInteger(input.expectedRevision)) throw new DomainError("VALIDATION_ERROR", "expectedRevision is required", 400);
-      if (input.expectedRevision !== current.revision) {
-        throw new DomainError("REVISION_CONFLICT", "Requirement has changed since it was read", 409, { requirement: current });
-      }
       const reason = input.reason || "";
       if (typeof reason !== "string") throw new DomainError("VALIDATION_ERROR", "reason must be a string", 400);
       const now = new Date().toISOString();
@@ -176,8 +182,7 @@ export class RequirementStore {
         at: now,
         data: { from: current.state },
       };
-      await this.commit(requirement, event, previousSource);
-      return requirement;
+      return { requirement, event };
     });
   }
 
@@ -186,31 +191,10 @@ export class RequirementStore {
    * @param {{to: string, expectedRevision: number, actor?: string, reason?: string, confirmed?: boolean}} input
    */
   async transition(id, input) {
-    await this.init();
-    return this.withLock(async () => {
-      const current = await this.get(id);
-      const previousSource = await readFile(this.requirementPath(id), "utf8");
-      if (!Number.isSafeInteger(input.expectedRevision)) {
-        throw new DomainError("VALIDATION_ERROR", "expectedRevision is required", 400);
-      }
-      if (input.expectedRevision !== current.revision) {
-        throw new DomainError("REVISION_CONFLICT", "Requirement has changed since it was read", 409, { requirement: current });
-      }
-      const kind = transitionKind(current.state, input.to);
-      if (!kind) throw new DomainError("INVALID_TRANSITION", `Cannot transition ${current.state} to ${input.to}`, 409);
+    return this.mutate(id, input.expectedRevision, (current) => {
+      const issue = validateTransition(current, input);
+      if (issue) throw new DomainError(issue.code, issue.message, issue.status, issue.details);
       const reason = input.reason || "";
-      if (typeof reason !== "string") throw new DomainError("VALIDATION_ERROR", "reason must be a string", 400);
-      if (kind === "backward" && !reason.trim()) {
-        throw new DomainError("REASON_REQUIRED", "A reason is required when moving a requirement backward", 400);
-      }
-      if (input.to === "ready") {
-        if (input.actor !== "user" || input.confirmed !== true) {
-          throw new DomainError("APPROVAL_REQUIRED", "ready requires explicit user confirmation", 403);
-        }
-        const missing = missingReadyFields(current);
-        if (missing.length) throw new DomainError("MISSING_READY_FIELDS", "Requirement is not ready", 422, { missing });
-      }
-
       const now = new Date().toISOString();
       const actor = input.actor || "user";
       const requirement = { ...current, state: input.to, revision: current.revision + 1, updatedAt: now };
@@ -224,8 +208,7 @@ export class RequirementStore {
         at: now,
         data: { from: current.state, to: input.to },
       };
-      await this.commit(requirement, event, previousSource);
-      return requirement;
+      return { requirement, event };
     });
   }
 
