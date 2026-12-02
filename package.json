@@ -1,0 +1,23 @@
+{
+  "name": "vibe-requirements",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first requirement tracing for vibe coding",
+  "scripts": {
+    "start": "node src/cli.mjs serve",
+    "test": "node --test test/*.test.mjs",
+    "test:api": "node --test test/api.test.mjs",
+    "test:cli": "node --test test/cli.test.mjs",
+    "test:browser": "node --test test/browser.test.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}

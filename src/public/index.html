@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vibe Requirements · 需求控制台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231856FF'/%3E%3Cpath d='M9 10h14M9 16h9M9 22h5' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="ambient-field" aria-hidden="true"></div>
+
+  <header class="topbar" data-od-id="topbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+        <rect x="3" y="3" width="34" height="34" rx="11" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <circle cx="13" cy="13" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/>
+        <circle cx="27" cy="20" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/>
+        <circle cx="13" cy="27" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/>
+        <path d="m15.8 14.2 8.4 4.4M13 16v8m14.8 1.8-9.2 3.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      </svg>
+      <div>
+        <p class="eyebrow">VIBE REQUIREMENTS</p>
+        <h1>需求控制台</h1>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span class="local-status"><span class="status-dot" aria-hidden="true"></span>本地事实源</span>
+      <button class="button primary" id="new-requirement" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        新建需求
+      </button>
+    </div>
+  </header>
+
+  <div class="app-error" id="app-error" role="alert" hidden>
+    <div><strong>无法读取本地需求</strong><span id="app-error-message"></span></div>
+    <button class="button secondary" id="retry" type="button">重新连接</button>
+  </div>
+
+  <main class="workbench">
+    <aside class="panel queue-panel" aria-labelledby="queue-title" data-od-id="requirement-queue">
+      <div class="panel-heading">
+        <div>
+          <p class="section-kicker">CAPTURE</p>
+          <h2 id="queue-title">需求队列</h2>
+        </div>
+        <span class="count-badge" id="requirement-count" aria-label="需求数量">0</span>
+      </div>
+      <p class="panel-note">每一条都从真实问题开始，而非散落的聊天片段。</p>
+      <div class="loading-state" id="queue-loading" role="status">
+        <span class="loading-line"></span><span class="loading-line short"></span>
+        <span>正在读取本地需求…</span>
+      </div>
+      <div class="empty-state" id="queue-empty" hidden>
+        <svg viewBox="0 0 180 120" aria-hidden="true">
+          <path d="M39 32h102M39 60h66M39 88h88" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          <rect x="20" y="14" width="140" height="92" rx="18" fill="none" stroke="currentColor" stroke-width="1.5"/>
+          <circle cx="130" cy="60" r="22" fill="var(--surface-strong)" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M130 50v20m-10-10h20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+        <h3>从一条真实问题开始</h3>
+        <p>先固定标题与问题陈述。后续澄清、代码和验证都会回到这条需求。</p>
+        <button class="button secondary" id="empty-create" type="button">新建第一条需求</button>
+      </div>
+      <div class="requirement-list" id="requirement-list" role="list" aria-label="本地需求"></div>
+    </aside>
+
+    <section class="panel detail-panel" aria-labelledby="detail-heading" data-od-id="requirement-detail">
+      <div class="detail-empty" id="detail-empty">
+        <svg viewBox="0 0 80 80" aria-hidden="true"><path d="M25 18h30v44H25zM32 29h16M32 39h16M32 49h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <h2 id="detail-heading">选择一条需求</h2>
+        <p>问题陈述、修订和活动时间会在这里形成同一个上下文。</p>
+      </div>
+      <article id="detail-content" hidden>
+        <div class="detail-topline">
+          <div class="identity"><span class="requirement-id" id="detail-id"></span><span class="state-badge" id="detail-state"></span></div>
+          <button class="button secondary" id="edit-requirement" type="button">编辑需求</button>
+        </div>
+        <h2 class="detail-title" id="detail-title"></h2>
+        <section class="problem-section" aria-labelledby="problem-heading">
+          <h3 id="problem-heading">问题陈述</h3>
+          <p id="detail-problem"></p>
+        </section>
+        <dl class="metadata">
+          <div><dt>当前修订</dt><dd data-testid="revision" id="detail-revision"></dd></div>
+          <div><dt>创建时间</dt><dd id="detail-created"></dd></div>
+          <div><dt>最近更新</dt><dd id="detail-updated"></dd></div>
+        </dl>
+        <form class="edit-form" id="edit-form" aria-label="编辑需求" hidden>
+          <div class="form-heading"><h3>修订本地事实</h3><span>保存后修订号递增</span></div>
+          <label for="edit-title">需求标题</label>
+          <input id="edit-title" name="title" required maxlength="160" autocomplete="off">
+          <label for="edit-problem">问题陈述</label>
+          <textarea id="edit-problem" name="problem" required rows="6"></textarea>
+          <p class="form-error" id="edit-error" role="alert" hidden></p>
+          <div class="form-actions">
+            <button class="button secondary" id="cancel-edit" type="button">取消</button>
+            <button class="button primary" id="save-edit" type="submit">保存修改</button>
+          </div>
+        </form>
+      </article>
+    </section>
+
+    <aside class="panel activity-panel" aria-labelledby="activity-title" data-od-id="requirement-activity">
+      <div class="panel-heading">
+        <div>
+          <p class="section-kicker">TRACE</p>
+          <h2 id="activity-title">活动记录</h2>
+        </div>
+        <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3 2M4 12a8 8 0 1 0 2-5.3M4 4v5h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+      <p class="panel-note">创建与修订按发生顺序写入 JSONL，不依赖界面内存。</p>
+      <div class="empty-activity" id="activity-empty">选择需求后读取它的事件历史。</div>
+      <ol class="event-list" id="event-list"></ol>
+    </aside>
+  </main>
+
+  <dialog class="create-dialog" id="create-dialog" aria-labelledby="create-title">
+    <form id="create-form">
+      <div class="dialog-heading">
+        <div><p class="section-kicker">NEW REQUIREMENT</p><h2 id="create-title">把问题放进证据链</h2></div>
+        <button class="icon-button" id="close-create" type="button" aria-label="关闭新建需求">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <p class="dialog-intro">首版只固定两个事实：要解决的问题，以及它为什么值得追踪。</p>
+      <label for="create-title-input">需求标题</label>
+      <input id="create-title-input" name="title" required maxlength="160" autocomplete="off" placeholder="例如：统一发布前的验证证据">
+      <label for="create-problem-input">问题陈述</label>
+      <textarea id="create-problem-input" name="problem" required rows="6" placeholder="描述当前发生了什么、为什么影响交付，而不是提前写解决方案。"></textarea>
+      <p class="form-error" id="create-error" role="alert" hidden></p>
+      <div class="form-actions">
+        <button class="button secondary" id="cancel-create" type="button">取消</button>
+        <button class="button primary" id="submit-create" type="submit">创建需求</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
