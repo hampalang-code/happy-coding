@@ -110,10 +110,14 @@ Git evidence keeps the SHA, commit title, commit time, and optional task link; d
 node src/cli.mjs evidence manual REQ-0001 --note "..." --result pass --task T-001 --revision 11
 ```
 
-Write only structured Agent self-reports—goal, actions, results, and open items. Never read or store raw transcripts, full prompts, or tool output. Preview redaction before writing:
+Write only structured Agent self-reports—goal, actions, results, and open items. Never read or store raw transcripts, full prompts, or tool output. At each milestone—after `ready` approval, after an implementation task, after verification, and at session end—write or update the summary. Never start another model solely to produce it.
+
+Every summary write requires a redaction preview first. The CLI preview does not persist anything; only after the user reviews it may they add `--confirm`:
 
 ```sh
 node src/cli.mjs evidence summary REQ-0001 --goal "..." --action "..." --result "..." --open "..." --task T-001 --revision 12
+# review the redacted JSON, then the user appends --confirm to persist it
+node src/cli.mjs evidence summary REQ-0001 --goal "..." --action "..." --result "..." --open "..." --task T-001 --revision 12 --confirm
 ```
 
 Secrets and private user paths are redacted before persistence. Agent summaries remain self-reports, not independent tool verification. Evidence dedupes by stable source ID and records events. `review` requires at least one evidence item and no `doing` task.

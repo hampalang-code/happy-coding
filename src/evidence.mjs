@@ -8,9 +8,13 @@ export async function collectGitEvidence(cwd, requirementId, input) {
   }
   const args = input.sha
     ? ["show", "-s", "--format=%H%x00%s%x00%cI", input.sha]
-    : ["log", "-1", "--format=%H%x00%s%x00%cI", "--all", `--grep=${requirementId}`];
-  if (!input.sha && input.branch) args.push(input.branch);
-  const output = await runGit(cwd, args);
+    : input.branch
+      ? ["log", "-1", "--format=%H%x00%s%x00%cI", `--grep=${requirementId}`, input.branch]
+      : ["log", "-1", "--format=%H%x00%s%x00%cI", "--all", `--grep=${requirementId}`];
+  let output = await runGit(cwd, args);
+  if (!output && input.branch) {
+    output = await runGit(cwd, ["log", "-1", "--format=%H%x00%s%x00%cI", input.branch]);
+  }
   const [sha, title, committedAt] = output.split("\0");
   if (!sha || !title || !committedAt) throw new DomainError("GIT_EVIDENCE_NOT_FOUND", `No commit found for ${requirementId}`, 404);
   /** @type {import("./store.mjs").Requirement["evidence"][number]} */

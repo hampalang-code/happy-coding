@@ -227,11 +227,12 @@ export class RequirementStore {
     const note = requiredText(input.note, "note");
     if (!["pass", "fail", "info"].includes(input.result)) throw new DomainError("VALIDATION_ERROR", "Invalid manual verification result", 400);
     if (input.url && new URL(input.url).protocol !== "https:") throw new DomainError("VALIDATION_ERROR", "Manual evidence URL must use HTTPS", 400);
+    const evidenceNote = redactText(note);
     /** @type {Requirement["evidence"][number]} */
     const evidence = {
-      id: `manual:${randomUUID()}`,
+      id: stableEvidenceId("manual", { note: evidenceNote, url: input.url || "", result: input.result, taskId: input.taskId || "" }),
       type: "manual",
-      note: redactText(note),
+      note: evidenceNote,
       ...(input.url ? { url: input.url } : {}),
       result: input.result,
       createdAt: new Date().toISOString(),
@@ -242,7 +243,7 @@ export class RequirementStore {
 
   /**
    * @param {string} id
-   * @param {{goal: string, actions: string[], results: string[], openItems: string[], taskId?: string, expectedRevision: number, actor?: string, transcript?: string}} input
+   * @param {{goal: string, actions: string[], results: string[], openItems: string[], taskId?: string, expectedRevision: number, actor?: string, confirmed?: boolean, transcript?: string}} input
    */
   async addAgentSummaryEvidence(id, input) {
     if (input.transcript !== undefined) throw new DomainError("RAW_TRANSCRIPT_REJECTED", "Raw transcripts are not accepted", 400);
@@ -252,7 +253,7 @@ export class RequirementStore {
     const openItems = redactList(stringList(input.openItems, "openItems"));
     /** @type {Requirement["evidence"][number]} */
     const evidence = {
-      id: `agent:${randomUUID()}`,
+      id: stableEvidenceId("agent", { goal, actions, results, openItems, taskId: input.taskId || "" }),
       type: "agent-summary",
       goal,
       actions,
@@ -261,6 +262,7 @@ export class RequirementStore {
       createdAt: new Date().toISOString(),
       ...(input.taskId ? { taskId: input.taskId } : {}),
     };
+    if (input.confirmed !== true) return { preview: true, evidence };
     return this.addEvidence(id, evidence, input.expectedRevision, input.actor || "agent", input.taskId);
   }
 
@@ -728,6 +730,11 @@ function serializeRequirement(requirement) {
     requirement.problem.trim(),
     "",
   ].join("\n");
+}
+
+/** @param {string} prefix @param {unknown} value */
+function stableEvidenceId(prefix, value) {
+  return `${prefix}:${createHash("sha256").update(JSON.stringify(value)).digest("hex")}`;
 }
 
 /** @param {Requirement} requirement */

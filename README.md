@@ -72,7 +72,10 @@ Git 证据通过需求 ID、分支或显式 SHA 关联真实提交；人工验�
 node src/cli.mjs evidence git REQ-0001 --task T-001 --revision 10
 node src/cli.mjs evidence manual REQ-0001 --note "浏览器验证通过" --result pass --revision 11
 node src/cli.mjs evidence summary REQ-0001 --goal "验证发布路径" --action "执行测试" --result "通过" --open "复核日志" --revision 12
+node src/cli.mjs evidence summary REQ-0001 --goal "验证发布路径" --action "执行测试" --result "通过" --open "复核日志" --revision 12 --confirm
 ```
+
+Agent 摘要写入前必须先预览脱敏结果；CLI 不带 `--confirm` 时只返回预览，不写入事实源。
 
 ## GitHub 导入
 

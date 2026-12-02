@@ -127,7 +127,7 @@ test("并发创建经串行写入分配不重复的稳定 ID", async (t) => {
     method: "POST",
     body: JSON.stringify({ title: `并发需求 ${index + 1}`, problem: "验证并发写入不会复用 ID。" }),
   })));
-  assert.deepEqual(creations.map((result) => result.status), Array(12).fill(201));
+  assert.deepEqual(creations.map((result) => result.status), Array(12).fill(201), JSON.stringify(creations.map((result) => result.body)));
   const ids = creations.map((result) => result.body.requirement.id);
   assert.equal(new Set(ids).size, 12);
   assert.deepEqual(ids.sort(), Array.from({ length: 12 }, (_, index) => `REQ-${String(index + 1).padStart(4, "0")}`));

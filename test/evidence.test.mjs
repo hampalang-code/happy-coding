@@ -67,6 +67,7 @@ test("人工验证与脱敏 Agent 摘要区分来源，并允许进入 review", 
       taskId: "T-001",
       expectedRevision: revision + 1,
       actor: "agent",
+      confirmed: true,
     }),
   });
   assert.equal(agent.status, 201);
@@ -141,7 +142,7 @@ test("CLI 复用同一证据方法写入 Git、人工和 Agent 摘要", async (t
   assert.equal(JSON.parse(git.stdout).evidence.type, "git");
   const manual = await run(["evidence", "manual", id, "--note", "CLI 人工验证通过", "--result", "pass", "--task", "T-001", "--revision", String(revision + 1)]);
   assert.equal(JSON.parse(manual.stdout).evidence.type, "manual");
-  const agent = await run([
+  const summaryArgs = [
     "evidence", "summary", id,
     "--goal", "验证发布路径",
     "--action", "执行 C:\\Users\\Admin\\secret.cmd",
@@ -150,7 +151,10 @@ test("CLI 复用同一证据方法写入 Git、人工和 Agent 摘要", async (t
     "--open", "复核剩余日志",
     "--task", "T-001",
     "--revision", String(revision + 2),
-  ]);
+  ];
+  const preview = await run(summaryArgs);
+  assert.equal(JSON.parse(preview.stdout).preview, true);
+  const agent = await run([...summaryArgs, "--confirm"]);
   assert.equal(JSON.parse(agent.stdout).evidence.type, "agent-summary");
   assert.doesNotMatch(agent.stdout, /Admin|gho_secret/);
   await run(["task", "update", id, "T-001", "--state", "done", "--revision", String(revision + 3), "--actor", "agent"]);

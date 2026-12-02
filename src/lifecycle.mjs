@@ -101,11 +101,10 @@ export function validateTransition(requirement, input) {
   if (input.to === "in-progress" && !meetsTransitionPrerequisites(requirement, "in-progress")) {
     return { code: "NO_DOING_TASK", message: "At least one task must be doing before entering in-progress", status: 409 };
   }
-  if (input.to === "review" && requirement.evidence.length === 0) {
-    return { code: "EVIDENCE_REQUIRED", message: "At least one piece of evidence is required before review", status: 422 };
-  }
-  if (input.to === "review" && requirement.tasks.some((task) => task.state === "doing")) {
-    return { code: "TASKS_STILL_DOING", message: "All doing tasks must stop before review", status: 409 };
+  if (input.to === "review" && !meetsTransitionPrerequisites(requirement, "review")) {
+    return requirement.evidence.length === 0
+      ? { code: "EVIDENCE_REQUIRED", message: "At least one piece of evidence is required before review", status: 422 }
+      : { code: "TASKS_STILL_DOING", message: "All doing tasks must stop before review", status: 409 };
   }
   return null;
 }

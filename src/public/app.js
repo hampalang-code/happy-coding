@@ -562,8 +562,9 @@ function renderEvidence() {
       item.append(link);
     }
     const time = document.createElement("time");
-    time.dateTime = String(evidence.createdAt);
-    time.textContent = formatTime(evidence.createdAt);
+    const timestamp = evidence.type === "git" ? evidence.committedAt : evidence.createdAt;
+    time.dateTime = String(timestamp);
+    time.textContent = formatTime(String(timestamp));
     item.append(time);
     elements.evidenceList.append(item);
   }
@@ -884,6 +885,7 @@ elements.confirmAgent.addEventListener("click", async () => {
       method: "POST",
       body: JSON.stringify({
         ...previewedSummary,
+        confirmed: true,
         taskId: query("#agent-task", HTMLSelectElement).value || undefined,
         expectedRevision: state.selected.revision,
         actor: "agent",

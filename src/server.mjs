@@ -42,6 +42,13 @@ export async function startHttpServer(options = {}) {
   const store = new RequirementStore(cwd);
   const index = new RequirementIndex(cwd);
   const github = new GithubImporter(cwd, store);
+  /** @param {(id: string, input: any) => Promise<any>} method @param {string} id @param {any} input @param {http.ServerResponse} response */
+  const respondEvidence = async (method, id, input, response) => {
+    const result = await method(id, input);
+    if (result.preview) return send(response, 200, result);
+    if (!result.duplicate) await index.invalidate();
+    return send(response, result.duplicate ? 200 : 201, result);
+  };
   /** @type {Set<http.ServerResponse>} */
   const liveClients = new Set();
   let changeId = 0;
@@ -222,24 +229,15 @@ export async function startHttpServer(options = {}) {
       }
       const gitEvidenceMatch = url.pathname.match(gitEvidenceRoute);
       if (request.method === "POST" && gitEvidenceMatch) {
-        const input = await readJson(request);
-        const result = await store.addGitEvidence(gitEvidenceMatch[1], input);
-        if (!result.duplicate) await index.invalidate();
-        return send(response, result.duplicate ? 200 : 201, result);
+        return await respondEvidence(store.addGitEvidence.bind(store), gitEvidenceMatch[1], await readJson(request), response);
       }
       const manualEvidenceMatch = url.pathname.match(manualEvidenceRoute);
       if (request.method === "POST" && manualEvidenceMatch) {
-        const input = await readJson(request);
-        const result = await store.addManualEvidence(manualEvidenceMatch[1], input);
-        if (!result.duplicate) await index.invalidate();
-        return send(response, result.duplicate ? 200 : 201, result);
+        return await respondEvidence(store.addManualEvidence.bind(store), manualEvidenceMatch[1], await readJson(request), response);
       }
       const agentSummaryMatch = url.pathname.match(agentSummaryRoute);
       if (request.method === "POST" && agentSummaryMatch) {
-        const input = await readJson(request);
-        const result = await store.addAgentSummaryEvidence(agentSummaryMatch[1], input);
-        if (!result.duplicate) await index.invalidate();
-        return send(response, result.duplicate ? 200 : 201, result);
+        return await respondEvidence(store.addAgentSummaryEvidence.bind(store), agentSummaryMatch[1], await readJson(request), response);
       }
       const evidenceMatch = url.pathname.match(evidenceRoute);
       if (request.method === "GET" && evidenceMatch) {
