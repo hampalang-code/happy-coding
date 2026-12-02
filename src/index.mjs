@@ -68,6 +68,7 @@ export class RequirementIndex {
         blocked: requirement.blocked === true,
         blockedReason: requirement.blockedReason || "",
         verification: requirement.verification || null,
+        evidence: requirement.evidence || [],
       }));
       return cached;
     } catch {

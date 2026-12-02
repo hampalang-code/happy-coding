@@ -6,6 +6,8 @@ import { formatRequirementId, isRequirementId, REQUIREMENT_FILE_PATTERN, require
 import { isRequirementState, validateTransition } from "./lifecycle.mjs";
 import { isGithubRequirement } from "./github-mapping.mjs";
 import { isTaskState } from "./task-rules.mjs";
+import { collectGitEvidence } from "./evidence.mjs";
+import { redactList, redactText } from "./redact.mjs";
 
 /**
  * @typedef {object} Requirement
@@ -27,6 +29,7 @@ import { isTaskState } from "./task-rules.mjs";
  * @property {boolean} blocked
  * @property {string} blockedReason
  * @property {{status: "failed-verification" | "missing-evidence", reason: string} | null} verification
+ * @property {({id: string, type: "git" | "manual" | "agent-summary", taskId?: string, createdAt: string} & Record<string, unknown>)[]} evidence
  * @property {string} [sourceHash]
  * @property {boolean} [externalModified]
  */
@@ -50,6 +53,7 @@ export class DomainError extends Error {
 export class RequirementStore {
   /** @param {string} cwd */
   constructor(cwd) {
+    this.cwd = cwd;
     this.root = join(cwd, ".requirements");
     this.requirementsDir = join(this.root, "requirements");
     this.eventsDir = join(this.root, "events");
@@ -114,6 +118,7 @@ export class RequirementStore {
         blocked: false,
         blockedReason: "",
         verification: null,
+        evidence: [],
       };
       const event = {
         eventId: randomUUID(),
@@ -161,6 +166,7 @@ export class RequirementStore {
         blocked: false,
         blockedReason: "",
         verification: null,
+        evidence: [],
       };
       const event = {
         eventId: randomUUID(),
@@ -211,6 +217,93 @@ export class RequirementStore {
       return { requirement: updated, event };
     });
     return { requirement, duplicate: false };
+  }
+
+  /**
+   * @param {string} id
+   * @param {{note: string, url?: string, result: "pass" | "fail" | "info", taskId?: string, expectedRevision: number, actor?: string}} input
+   */
+  async addManualEvidence(id, input) {
+    const note = requiredText(input.note, "note");
+    if (!["pass", "fail", "info"].includes(input.result)) throw new DomainError("VALIDATION_ERROR", "Invalid manual verification result", 400);
+    if (input.url && new URL(input.url).protocol !== "https:") throw new DomainError("VALIDATION_ERROR", "Manual evidence URL must use HTTPS", 400);
+    /** @type {Requirement["evidence"][number]} */
+    const evidence = {
+      id: `manual:${randomUUID()}`,
+      type: "manual",
+      note: redactText(note),
+      ...(input.url ? { url: input.url } : {}),
+      result: input.result,
+      createdAt: new Date().toISOString(),
+      ...(input.taskId ? { taskId: input.taskId } : {}),
+    };
+    return this.addEvidence(id, evidence, input.expectedRevision, input.actor || "user", input.taskId);
+  }
+
+  /**
+   * @param {string} id
+   * @param {{goal: string, actions: string[], results: string[], openItems: string[], taskId?: string, expectedRevision: number, actor?: string, transcript?: string}} input
+   */
+  async addAgentSummaryEvidence(id, input) {
+    if (input.transcript !== undefined) throw new DomainError("RAW_TRANSCRIPT_REJECTED", "Raw transcripts are not accepted", 400);
+    const goal = redactText(requiredText(input.goal, "goal"));
+    const actions = redactList(stringList(input.actions, "actions"));
+    const results = redactList(stringList(input.results, "results"));
+    const openItems = redactList(stringList(input.openItems, "openItems"));
+    /** @type {Requirement["evidence"][number]} */
+    const evidence = {
+      id: `agent:${randomUUID()}`,
+      type: "agent-summary",
+      goal,
+      actions,
+      results,
+      openItems,
+      createdAt: new Date().toISOString(),
+      ...(input.taskId ? { taskId: input.taskId } : {}),
+    };
+    return this.addEvidence(id, evidence, input.expectedRevision, input.actor || "agent", input.taskId);
+  }
+
+  /**
+   * @param {string} id
+   * @param {{sha?: string, branch?: string, taskId?: string, expectedRevision: number, actor?: string}} input
+   */
+  async addGitEvidence(id, input) {
+    const evidence = await collectGitEvidence(this.cwd, id, input);
+    return this.addEvidence(id, evidence, input.expectedRevision, input.actor || "agent", input.taskId);
+  }
+
+  /**
+   * @param {string} id
+   * @param {Requirement["evidence"][number]} evidence
+   * @param {number} expectedRevision
+   * @param {string} actor
+   * @param {string} [taskId]
+   */
+  async addEvidence(id, evidence, expectedRevision, actor, taskId) {
+    const existing = await this.get(id);
+    const duplicate = existing.evidence.find((item) => item.id === evidence.id);
+    if (duplicate) return { requirement: existing, evidence: duplicate, duplicate: true };
+    const requirement = await this.mutate(id, expectedRevision, (current) => {
+      if (taskId && !current.tasks.some((task) => task.id === taskId)) {
+        throw new DomainError("TASK_NOT_FOUND", `Task ${taskId} does not exist on ${id}`, 422);
+      }
+      if (current.evidence.some((item) => item.id === evidence.id)) return { requirement: current, event: null };
+      const now = new Date().toISOString();
+      const item = { ...evidence, createdAt: evidence.createdAt || now };
+      const requirement = { ...current, evidence: [...current.evidence, item], revision: current.revision + 1, updatedAt: now };
+      const event = {
+        eventId: randomUUID(),
+        type: "evidence.added",
+        requirementId: id,
+        revision: requirement.revision,
+        actor,
+        at: now,
+        data: item,
+      };
+      return { requirement, event };
+    });
+    return { evidence, requirement, duplicate: requirement.revision === existing.revision };
   }
 
   /**
@@ -621,6 +714,7 @@ function serializeRequirement(requirement) {
     `blocked: ${requirement.blocked}`,
     `blockedReason: ${JSON.stringify(requirement.blockedReason)}`,
     `verification: ${JSON.stringify(requirement.verification)}`,
+    `evidence: ${JSON.stringify(requirement.evidence)}`,
     `remote: ${JSON.stringify(requirement.remote)}`,
     `revision: ${requirement.revision}`,
     `createdAt: ${JSON.stringify(requirement.createdAt)}`,
@@ -685,6 +779,7 @@ export function parseRequirement(source, expectedId) {
     const blocked = fields.blocked === undefined ? false : fields.blocked === "true" ? true : fields.blocked === "false" ? false : null;
     const blockedReason = fields.blockedReason === undefined ? "" : JSON.parse(fields.blockedReason);
     const verification = fields.verification === undefined ? null : parseVerification(fields.verification);
+    const evidence = parseEvidence(fields.evidence);
     const remote = fields.remote === undefined ? null : parseRemote(JSON.parse(fields.remote));
     if (id !== expectedId || !isRequirementState(state) || !Number.isSafeInteger(revision) || revision < 1 || typeof blocked !== "boolean" || typeof blockedReason !== "string") {
       throw new Error("Invalid requirement fields");
@@ -704,6 +799,7 @@ export function parseRequirement(source, expectedId) {
       blocked,
       blockedReason,
       verification,
+      evidence,
       revision,
       createdAt: requiredText(createdAt, "createdAt"),
       updatedAt: requiredText(updatedAt, "updatedAt"),
@@ -720,6 +816,27 @@ export function parseRequirement(source, expectedId) {
 /** @param {string} id */
 function assertId(id) {
   if (!isRequirementId(id)) throw new DomainError("INVALID_ID", "Requirement ID must look like REQ-0001", 400);
+}
+
+/** @param {string | undefined} source @returns {Requirement["evidence"]} */
+function parseEvidence(source) {
+  if (source === undefined) return [];
+  const value = JSON.parse(source);
+  if (!Array.isArray(value)) throw new DomainError("INVALID_EVIDENCE", "evidence must be an array", 422);
+  const ids = new Set();
+  return value.map((item) => {
+    if (!item || typeof item !== "object" || !["git", "manual", "agent-summary"].includes(item.type) || ids.has(item.id)) {
+      throw new DomainError("INVALID_EVIDENCE", "Invalid evidence metadata", 422);
+    }
+    ids.add(item.id);
+    return {
+      ...item,
+      id: requiredText(item.id, "evidence.id"),
+      type: item.type,
+      createdAt: requiredText(item.createdAt, "evidence.createdAt"),
+      ...(item.taskId === undefined ? {} : { taskId: requiredText(item.taskId, "evidence.taskId") }),
+    };
+  });
 }
 
 /** @param {string} source @returns {Requirement["verification"]} */

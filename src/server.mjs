@@ -10,6 +10,7 @@ import { RequirementIndex } from "./index.mjs";
 import { GithubImporter } from "./github.mjs";
 import { followUpSignals, nextRequirements } from "./follow-up.mjs";
 import { TASK_STATES } from "./task-rules.mjs";
+import { redactText } from "./redact.mjs";
 
 const requirementRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})$`);
 const eventsRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/events$`);
@@ -21,6 +22,10 @@ const tasksRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/tas
 const taskRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/tasks/(T-\\d{3})$`);
 const blockRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/block$`);
 const verificationRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/verification$`);
+const gitEvidenceRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/evidence/git$`);
+const manualEvidenceRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/evidence/manual$`);
+const agentSummaryRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/evidence/agent-summary$`);
+const evidenceRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/evidence$`);
 
 /** @type {Record<string, [string, string]>} */
 const publicFiles = {
@@ -93,6 +98,14 @@ export async function startHttpServer(options = {}) {
       }
       if (request.method === "GET" && url.pathname === "/api/task-states") {
         return send(response, 200, { states: TASK_STATES });
+      }
+      if (request.method === "POST" && url.pathname === "/api/redact") {
+        const input = await readJson(request);
+        const redacted = Object.fromEntries(Object.entries(input).map(([key, value]) => [
+          key,
+          Array.isArray(value) ? value.map((item) => redactText(String(item))) : redactText(String(value)),
+        ]));
+        return send(response, 200, { redacted });
       }
       if (request.method === "GET" && url.pathname === "/api/diagnostics") {
         const report = await diagnoseWorkspace(cwd);
@@ -206,6 +219,32 @@ export async function startHttpServer(options = {}) {
         const requirement = await store.recordVerification(verificationMatch[1], input);
         await index.invalidate();
         return send(response, 200, { requirement });
+      }
+      const gitEvidenceMatch = url.pathname.match(gitEvidenceRoute);
+      if (request.method === "POST" && gitEvidenceMatch) {
+        const input = await readJson(request);
+        const result = await store.addGitEvidence(gitEvidenceMatch[1], input);
+        if (!result.duplicate) await index.invalidate();
+        return send(response, result.duplicate ? 200 : 201, result);
+      }
+      const manualEvidenceMatch = url.pathname.match(manualEvidenceRoute);
+      if (request.method === "POST" && manualEvidenceMatch) {
+        const input = await readJson(request);
+        const result = await store.addManualEvidence(manualEvidenceMatch[1], input);
+        if (!result.duplicate) await index.invalidate();
+        return send(response, result.duplicate ? 200 : 201, result);
+      }
+      const agentSummaryMatch = url.pathname.match(agentSummaryRoute);
+      if (request.method === "POST" && agentSummaryMatch) {
+        const input = await readJson(request);
+        const result = await store.addAgentSummaryEvidence(agentSummaryMatch[1], input);
+        if (!result.duplicate) await index.invalidate();
+        return send(response, result.duplicate ? 200 : 201, result);
+      }
+      const evidenceMatch = url.pathname.match(evidenceRoute);
+      if (request.method === "GET" && evidenceMatch) {
+        const requirement = await store.get(evidenceMatch[1]);
+        return send(response, 200, { evidence: requirement.evidence });
       }
       return send(response, 404, { error: { code: "NOT_FOUND", message: "Route not found" } });
     } catch (error) {

@@ -186,11 +186,17 @@
     <aside class="panel activity-panel" aria-labelledby="activity-title" data-od-id="requirement-activity">
       <div class="panel-heading">
         <div>
-          <p class="section-kicker">TRACE</p>
-          <h2 id="activity-title">活动记录</h2>
+          <p class="section-kicker">EVIDENCE</p>
+          <h2 id="activity-title">交付证据链</h2>
         </div>
         <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3 2M4 12a8 8 0 1 0 2-5.3M4 4v5h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </div>
+      <div class="evidence-actions">
+        <button class="button secondary" id="git-evidence" type="button">关联 Git 提交</button>
+        <button class="button secondary" id="manual-evidence" type="button">添加人工验证</button>
+        <button class="button secondary" id="agent-evidence" type="button">记录 Agent 摘要</button>
+      </div>
+      <div class="evidence-list" id="evidence-list"></div>
       <p class="panel-note">创建与修订按发生顺序写入 JSONL，不依赖界面内存。</p>
       <div class="empty-activity" id="activity-empty">选择需求后读取它的事件历史。</div>
       <ol class="event-list" id="event-list"></ol>
@@ -251,6 +257,53 @@
       <button class="button secondary" id="cancel-github" type="button">取消</button>
       <button class="button secondary" id="retry-github" type="button">重新加载</button>
       <button class="button primary" id="confirm-github" type="button" disabled>确认导入</button>
+    </div>
+  </dialog>
+
+  <dialog class="create-dialog" id="git-dialog" aria-labelledby="git-title">
+    <p class="section-kicker">GIT EVIDENCE</p>
+    <h2 id="git-title">关联 Git 提交</h2>
+    <p class="dialog-intro">留空时按当前需求 ID 搜索真实提交；也支持显式输入完整或短 SHA。</p>
+    <label for="git-sha">提交 SHA（可选）</label>
+    <input id="git-sha" autocomplete="off" placeholder="留空按需求 ID 搜索">
+    <label for="git-task">关联任务</label>
+    <select id="git-task"></select>
+    <div class="form-actions"><button class="button secondary" id="cancel-git" type="button">取消</button><button class="button primary" id="confirm-git" type="button">确认关联</button></div>
+  </dialog>
+
+  <dialog class="create-dialog" id="manual-dialog" aria-labelledby="manual-title">
+    <p class="section-kicker">MANUAL EVIDENCE</p>
+    <h2 id="manual-title">添加人工验证</h2>
+    <label for="manual-note">验证备注</label>
+    <textarea id="manual-note" rows="4" required></textarea>
+    <label for="manual-url">证据链接（可选）</label>
+    <input id="manual-url" type="url" placeholder="https://...">
+    <label for="manual-result">验证结果</label>
+    <select id="manual-result"><option value="pass">pass</option><option value="fail">fail</option><option value="info">info</option></select>
+    <label for="manual-task">关联任务</label>
+    <select id="manual-task"></select>
+    <div class="form-actions"><button class="button secondary" id="cancel-manual" type="button">取消</button><button class="button primary" id="confirm-manual" type="button">保存人工验证</button></div>
+  </dialog>
+
+  <dialog class="create-dialog" id="agent-dialog" aria-labelledby="agent-title">
+    <p class="section-kicker">AGENT SELF-REPORT</p>
+    <h2 id="agent-title">记录 Agent 摘要</h2>
+    <p class="dialog-intro">只保存目标、操作、结果和未决事项，不保存原始提示词或工具输出。保存前必须预览脱敏结果。</p>
+    <label for="agent-goal">目标</label>
+    <input id="agent-goal" autocomplete="off">
+    <label for="agent-actions">操作（每行一条）</label>
+    <textarea id="agent-actions" rows="4"></textarea>
+    <label for="agent-results">结果（每行一条）</label>
+    <textarea id="agent-results" rows="3"></textarea>
+    <label for="agent-open-items">未决事项（每行一条）</label>
+    <textarea id="agent-open-items" rows="3"></textarea>
+    <label for="agent-task">关联任务</label>
+    <select id="agent-task"></select>
+    <div class="agent-preview" id="agent-preview" hidden></div>
+    <div class="form-actions">
+      <button class="button secondary" id="cancel-agent" type="button">取消</button>
+      <button class="button secondary" id="preview-agent" type="button">预览脱敏</button>
+      <button class="button primary" id="confirm-agent" type="button" disabled>确认保存摘要</button>
     </div>
   </dialog>
 

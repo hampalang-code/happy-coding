@@ -19,6 +19,7 @@
  * @property {boolean} blocked
  * @property {string} blockedReason
  * @property {{status: "failed-verification" | "missing-evidence", reason: string} | null} verification
+ * @property {({id: string, type: "git" | "manual" | "agent-summary", taskId?: string, createdAt: string} & Record<string, unknown>)[]} evidence
  *
  * @typedef {object} RequirementEvent
  * @property {string} type
@@ -42,7 +43,7 @@
  * @typedef {Error & {code?: string}} UiError
  */
 
-/** @type {{requirements: Requirement[], selected: Requirement | null, events: RequirementEvent[], actions: RequirementActions, diagnostics: Diagnostic[], editing: boolean, editBaseRevision: number, followUps: Record<string, string[]>, nextItems: {requirementId: string, title: string, kind: string, reason: string, action: string}[], taskStates: string[], taskUpdating: boolean, filters: {q: string, state: string, label: string, followUp: string, blocked: boolean}}} */
+/** @type {{requirements: Requirement[], selected: Requirement | null, events: RequirementEvent[], actions: RequirementActions, diagnostics: Diagnostic[], editing: boolean, editBaseRevision: number, followUps: Record<string, string[]>, nextItems: {requirementId: string, title: string, kind: string, reason: string, action: string}[], taskStates: string[], taskUpdating: boolean, evidence: Requirement["evidence"], filters: {q: string, state: string, label: string, followUp: string, blocked: boolean}}} */
 const state = {
   requirements: [],
   selected: null,
@@ -55,6 +56,7 @@ const state = {
   nextItems: [],
   taskStates: [],
   taskUpdating: false,
+  evidence: [],
   filters: { q: "", state: "", label: "", followUp: "", blocked: false },
 };
 
@@ -105,6 +107,15 @@ const elements = {
   taskAddForm: query("#task-add-form", HTMLFormElement),
   taskTitle: query("#task-title", HTMLInputElement),
   taskAssignee: query("#task-assignee", HTMLInputElement),
+  evidenceList: query("#evidence-list", HTMLDivElement),
+  gitDialog: query("#git-dialog", HTMLDialogElement),
+  manualDialog: query("#manual-dialog", HTMLDialogElement),
+  agentDialog: query("#agent-dialog", HTMLDialogElement),
+  confirmGit: query("#confirm-git", HTMLButtonElement),
+  confirmManual: query("#confirm-manual", HTMLButtonElement),
+  previewAgent: query("#preview-agent", HTMLButtonElement),
+  agentPreview: query("#agent-preview", HTMLElement),
+  confirmAgent: query("#confirm-agent", HTMLButtonElement),
   readyDialog: query("#ready-dialog", HTMLDialogElement),
   archiveDialog: query("#archive-dialog", HTMLDialogElement),
   confirmReady: query("#confirm-ready", HTMLButtonElement),
@@ -183,8 +194,9 @@ async function refresh(selectId = state.selected?.id) {
       state.selected = null;
       state.events = [];
       state.actions = { canArchive: false, canAcceptExternal: false, transitions: [] };
+      state.evidence = [];
       renderDetail();
-      renderEvents();
+      renderEvidence();
     }
   } catch (error) {
     showAppError(error);
@@ -207,8 +219,10 @@ async function selectRequirement(id) {
     state.selected = requirement;
     state.events = events;
     state.actions = actions;
+    state.evidence = requirement.evidence;
     renderQueue();
     renderDetail();
+    renderEvidence();
     renderEvents();
   } catch (error) {
     showAppError(error);
@@ -513,6 +527,48 @@ async function archiveSelected() {
   }
 }
 
+function renderEvidence() {
+  elements.evidenceList.replaceChildren();
+  if (state.evidence.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "field-empty";
+    empty.textContent = "还没有交付证据。可以关联提交、人工验证或 Agent 摘要。";
+    elements.evidenceList.append(empty);
+    return;
+  }
+  for (const evidence of state.evidence) {
+    const item = document.createElement("article");
+    item.className = "evidence-item";
+    item.dataset.evidenceType = evidence.type;
+    const header = document.createElement("div");
+    header.className = "evidence-header";
+    const badge = document.createElement("span");
+    badge.className = "signal-badge";
+    badge.textContent = evidence.type === "agent-summary" ? "Agent 自述" : evidence.type;
+    header.append(badge);
+    const title = document.createElement("strong");
+    title.textContent = evidence.type === "git" ? `${String(evidence.sha).slice(0, 8)} · ${String(evidence.title)}` : evidence.type === "manual" ? String(evidence.note) : String(evidence.goal);
+    const task = document.createElement("div");
+    task.className = "event-meta";
+    task.textContent = evidence.taskId ? `关联 ${evidence.taskId}` : "关联需求";
+    item.append(header, title, task);
+    if (typeof evidence.url === "string") {
+      const link = document.createElement("a");
+      link.className = "evidence-link";
+      link.href = String(evidence.url);
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "打开证据链接";
+      item.append(link);
+    }
+    const time = document.createElement("time");
+    time.dateTime = String(evidence.createdAt);
+    time.textContent = formatTime(evidence.createdAt);
+    item.append(time);
+    elements.evidenceList.append(item);
+  }
+}
+
 function renderEvents() {
   elements.activityEmpty.hidden = state.events.length !== 0;
   elements.activityEmpty.textContent = state.selected ? "这条需求还没有事件。" : "选择需求后读取它的事件历史。";
@@ -538,6 +594,8 @@ function renderEvents() {
       "task.updated": "任务已更新",
       "requirement.blocked": "需求已阻塞",
       "requirement.unblocked": "阻塞已解除",
+      "evidence.added": "证据已加入交付链",
+      "verification.recorded": "验证跟进已记录",
     };
     title.textContent = event.type === "requirement.transitioned"
       ? `状态迁移：${event.data?.from || "未知"} → ${event.data?.to || "未知"}`
@@ -668,13 +726,90 @@ function toUiError(value) {
   return value instanceof Error ? value : new Error(String(value));
 }
 
+/** @type {any} */
+let previewedSummary = null;
+
+/** @param {HTMLSelectElement} select */
+function fillTaskOptions(select) {
+  select.replaceChildren();
+  if (!state.selected || state.selected.tasks.length === 0) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "需求整体";
+    select.append(option);
+    return;
+  }
+  for (const task of state.selected.tasks) {
+    const option = document.createElement("option");
+    option.value = task.id;
+    option.textContent = `${task.id} · ${task.title}`;
+    select.append(option);
+  }
+}
+
+/** @param {HTMLDialogElement} dialog @param {HTMLSelectElement} taskSelect */
+function openEvidenceDialog(dialog, taskSelect) {
+  fillTaskOptions(taskSelect);
+  showDialog(dialog);
+}
+
+/** @param {string} id */
+async function addGitEvidence(id) {
+  if (!state.selected) return;
+  const sha = query("#git-sha", HTMLInputElement).value.trim();
+  const taskId = query("#git-task", HTMLSelectElement).value;
+  try {
+    await request(`/api/requirements/${id}/evidence/git`, {
+      method: "POST",
+      body: JSON.stringify({ sha: sha || undefined, taskId: taskId || undefined, expectedRevision: state.selected.revision, actor: "user" }),
+    });
+    closeDialog(elements.gitDialog);
+    await refresh(id);
+    showToast("Git 提交已加入证据链");
+  } catch (error) {
+    showAppError(error);
+  }
+}
+
+/** @param {string} id */
+async function addManualEvidence(id) {
+  if (!state.selected) return;
+  try {
+    await request(`/api/requirements/${id}/evidence/manual`, {
+      method: "POST",
+      body: JSON.stringify({
+        note: query("#manual-note", HTMLTextAreaElement).value,
+        url: query("#manual-url", HTMLInputElement).value.trim() || undefined,
+        result: query("#manual-result", HTMLSelectElement).value,
+        taskId: query("#manual-task", HTMLSelectElement).value || undefined,
+        expectedRevision: state.selected.revision,
+        actor: "user",
+      }),
+    });
+    closeDialog(elements.manualDialog);
+    await refresh(id);
+    showToast("人工验证已加入证据链");
+  } catch (error) {
+    showAppError(error);
+  }
+}
+
+function agentSummaryInput() {
+  return {
+    goal: query("#agent-goal", HTMLInputElement).value,
+    actions: query("#agent-actions", HTMLTextAreaElement).value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
+    results: query("#agent-results", HTMLTextAreaElement).value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
+    openItems: query("#agent-open-items", HTMLTextAreaElement).value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
+  };
+}
+
 for (const id of ["#new-requirement", "#empty-create"]) {
   query(id, HTMLElement).addEventListener("click", openCreateDialog);
 }
 for (const id of ["#close-create", "#cancel-create"]) {
   query(id, HTMLElement).addEventListener("click", closeCreateDialog);
 }
-for (const dialog of [elements.createDialog, elements.readyDialog, elements.archiveDialog, elements.githubDialog]) {
+for (const dialog of [elements.createDialog, elements.readyDialog, elements.archiveDialog, elements.githubDialog, elements.gitDialog, elements.manualDialog, elements.agentDialog]) {
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();
     closeDialog(dialog);
@@ -715,6 +850,54 @@ elements.confirmGithub.addEventListener("click", async () => {
     elements.githubError.hidden = false;
   } finally {
     elements.confirmGithub.disabled = false;
+  }
+});
+
+query("#git-evidence", HTMLElement).addEventListener("click", () => openEvidenceDialog(elements.gitDialog, query("#git-task", HTMLSelectElement)));
+query("#manual-evidence", HTMLElement).addEventListener("click", () => openEvidenceDialog(elements.manualDialog, query("#manual-task", HTMLSelectElement)));
+query("#agent-evidence", HTMLElement).addEventListener("click", () => openEvidenceDialog(elements.agentDialog, query("#agent-task", HTMLSelectElement)));
+elements.confirmGit.addEventListener("click", () => {
+  if (state.selected) addGitEvidence(state.selected.id);
+});
+elements.confirmManual.addEventListener("click", () => {
+  if (state.selected) addManualEvidence(state.selected.id);
+});
+query("#cancel-git", HTMLElement).addEventListener("click", () => closeDialog(elements.gitDialog));
+query("#cancel-manual", HTMLElement).addEventListener("click", () => closeDialog(elements.manualDialog));
+query("#cancel-agent", HTMLElement).addEventListener("click", () => closeDialog(elements.agentDialog));
+elements.previewAgent.addEventListener("click", async () => {
+  try {
+    const { redacted } = await request("/api/redact", { method: "POST", body: JSON.stringify(agentSummaryInput()) });
+    previewedSummary = redacted;
+    elements.agentPreview.textContent = JSON.stringify(redacted, null, 2);
+    elements.agentPreview.hidden = false;
+    elements.confirmAgent.disabled = false;
+  } catch (error) {
+    showAppError(error);
+  }
+});
+elements.confirmAgent.addEventListener("click", async () => {
+  if (!state.selected || !previewedSummary) return;
+  elements.confirmAgent.disabled = true;
+  try {
+    await request(`/api/requirements/${state.selected.id}/evidence/agent-summary`, {
+      method: "POST",
+      body: JSON.stringify({
+        ...previewedSummary,
+        taskId: query("#agent-task", HTMLSelectElement).value || undefined,
+        expectedRevision: state.selected.revision,
+        actor: "agent",
+      }),
+    });
+    closeDialog(elements.agentDialog);
+    previewedSummary = null;
+    elements.agentPreview.hidden = true;
+    await refresh(state.selected.id);
+    showToast("Agent 自述摘要已脱敏并加入证据链");
+  } catch (error) {
+    showAppError(error);
+  } finally {
+    elements.confirmAgent.disabled = false;
   }
 });
 

@@ -81,6 +81,33 @@ try {
       expectedRevision: Number(option(args, "--revision")),
       actor: optionalOption(args, "--actor"),
     }), null, 2));
+  } else if (command === "evidence" && args[0] === "git") {
+    console.log(JSON.stringify(await store.addGitEvidence(args[1] || "", {
+      sha: optionalOption(args, "--sha"),
+      branch: optionalOption(args, "--branch"),
+      taskId: optionalOption(args, "--task"),
+      expectedRevision: Number(option(args, "--revision")),
+      actor: optionalOption(args, "--actor"),
+    }), null, 2));
+  } else if (command === "evidence" && args[0] === "manual") {
+    console.log(JSON.stringify(await store.addManualEvidence(args[1] || "", {
+      note: option(args, "--note"),
+      url: optionalOption(args, "--url"),
+      result: /** @type {"pass" | "fail" | "info"} */ (option(args, "--result")),
+      taskId: optionalOption(args, "--task"),
+      expectedRevision: Number(option(args, "--revision")),
+      actor: optionalOption(args, "--actor"),
+    }), null, 2));
+  } else if (command === "evidence" && args[0] === "summary") {
+    console.log(JSON.stringify(await store.addAgentSummaryEvidence(args[1] || "", {
+      goal: option(args, "--goal"),
+      actions: listOption(args, "--action") || [],
+      results: listOption(args, "--result") || [],
+      openItems: listOption(args, "--open") || [],
+      taskId: optionalOption(args, "--task"),
+      expectedRevision: Number(option(args, "--revision")),
+      actor: optionalOption(args, "--actor"),
+    }), null, 2));
   } else if (command === "transition") {
     const expectedRevision = Number(option(args, "--revision"));
     console.log(JSON.stringify(await store.transition(args[0] || "", {
@@ -115,9 +142,9 @@ try {
       reason: optionalOption(args, "--reason"),
     }), null, 2));
   } else {
-    console.log("Commands: create --title <title> --problem <problem> | list [--all] | show <id> | update <id> [fields] --revision <number> | materialize <id> --revision <number> --assignee <agent> | task add <id> --title <title> --revision <number> [--assignee <agent>] | task update <id> <taskId> [--state <state>] [--assignee <agent>] --revision <number> | block <id> --blocked <boolean> --revision <number> [--reason <reason>] | verify <id> --status <status> --reason <reason> --revision <number> | transition <id> <state> --revision <number> [--actor <actor>] [--confirm] [--reason <reason>] | accept <id> --revision <number> --actor user [--reason <reason>] | archive <id> --revision <number> --actor user [--reason <reason>] | github-list | import <number> | doctor | reindex | serve [--port <port>]");
+    console.log("Commands: create --title <title> --problem <problem> | list [--all] | show <id> | update <id> [fields] --revision <number> | materialize <id> --revision <number> --assignee <agent> | task add <id> --title <title> --revision <number> [--assignee <agent>] | task update <id> <taskId> [--state <state>] [--assignee <agent>] --revision <number> | block <id> --blocked <boolean> --revision <number> [--reason <reason>] | verify <id> --status <status> --reason <reason> --revision <number> | evidence git <id> [--sha <sha>] [--task <taskId>] --revision <number> | evidence manual <id> --note <note> --result <result> --revision <number> | evidence summary <id> --goal <goal> [--action <action>] [--result <result>] [--open <item>] --revision <number> | transition <id> <state> --revision <number> [--actor <actor>] [--confirm] [--reason <reason>] | accept <id> --revision <number> --actor user [--reason <reason>] | archive <id> --revision <number> --actor user [--reason <reason>] | github-list | import <number> | doctor | reindex | serve [--port <port>]");
   }
-  if (["create", "update", "transition", "archive", "materialize", "task", "block", "accept", "import", "verify"].includes(command)) {
+  if (["create", "update", "transition", "archive", "materialize", "task", "block", "accept", "import", "verify", "evidence"].includes(command)) {
     await new RequirementIndex(process.cwd()).invalidate();
   }
 } catch (error) {

@@ -2,7 +2,7 @@
 
 一个本地优先的需求管理骨架：Node.js 公开 API、CLI、Agent Skill 和 HTML 三栏工作台共享同一份 Markdown/YAML 事实源与 JSONL 事件历史。
 
-当前实现对应 GitHub Issues #2、#3、#4、#8 和 #9：除本地需求、外部同步诊断和 GitHub 导入外，还支持任务四态与 Agent 分配、`ready → assigned → in-progress`、独立 `blocked`、确定性 `next`、标签/状态/阻塞/跟进/文本筛选。后续执行状态、证据采集、反馈分类和 GitHub 发布同步由后续工单交付。
+当前实现对应 GitHub Issues #2、#3、#4、#5、#8 和 #9：除本地需求、外部同步诊断和 GitHub 导入外，还支持任务四态与 Agent 分配、`ready → assigned → in-progress`、独立 `blocked`、确定性 `next`、标签/状态/阻塞/跟进/文本筛选，以及 Git 提交、人工验证和脱敏 Agent 自述摘要组成的交付证据链与 `review`。后续验证完成门、反馈分类和 GitHub 发布同步由后续工单交付。
 
 ## 运行
 
@@ -63,6 +63,16 @@ node src/cli.mjs next
 ```
 
 `NEXT_STALE_MS` 控制 stale 阈值；`next` 查询不启动模型、不访问远程服务、不修改事实源。可用 `verify` 显式记录 `failed-verification` 或 `missing-evidence` 跟进信号；这些记录不替代后续完整证据链。
+
+## 交付证据链
+
+Git 证据通过需求 ID、分支或显式 SHA 关联真实提交；人工验证保存备注、结果和链接；Agent 摘要只包含目标、操作、结果和未决事项，并在写入前脱敏。`review` 要求至少一条证据且没有 `doing` 任务。
+
+```sh
+node src/cli.mjs evidence git REQ-0001 --task T-001 --revision 10
+node src/cli.mjs evidence manual REQ-0001 --note "浏览器验证通过" --result pass --revision 11
+node src/cli.mjs evidence summary REQ-0001 --goal "验证发布路径" --action "执行测试" --result "通过" --open "复核日志" --revision 12
+```
 
 ## GitHub 导入
 

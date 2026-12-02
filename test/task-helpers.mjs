@@ -31,3 +31,24 @@ export async function createReadyRequirement(url, title = "执行任务") {
   });
   return { id, revision: revision + 1 };
 }
+
+export async function createInProgressRequirement(url) {
+  const { id, revision } = await createReadyRequirement(url);
+  await api(url, `/api/requirements/${id}/tasks/materialize`, {
+    method: "POST",
+    body: JSON.stringify({ expectedRevision: revision, actor: "agent", assignee: "agent" }),
+  });
+  await api(url, `/api/requirements/${id}/transitions`, {
+    method: "POST",
+    body: JSON.stringify({ to: "assigned", expectedRevision: revision + 1, actor: "agent" }),
+  });
+  await api(url, `/api/requirements/${id}/tasks/T-001`, {
+    method: "PATCH",
+    body: JSON.stringify({ state: "doing", expectedRevision: revision + 2, actor: "agent" }),
+  });
+  await api(url, `/api/requirements/${id}/transitions`, {
+    method: "POST",
+    body: JSON.stringify({ to: "in-progress", expectedRevision: revision + 3, actor: "agent" }),
+  });
+  return { id, revision: revision + 4 };
+}

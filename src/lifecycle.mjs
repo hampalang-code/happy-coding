@@ -19,6 +19,7 @@ const forward = {
   planned: "ready",
   ready: "assigned",
   assigned: "in-progress",
+  "in-progress": "review",
 };
 
 /** @type {Record<string, string>} */
@@ -29,6 +30,7 @@ const backward = {
   ready: "planned",
   assigned: "ready",
   "in-progress": "assigned",
+  review: "in-progress",
 };
 
 /** @param {string} state */
@@ -51,6 +53,7 @@ export function transitionKind(from, to) {
 function meetsTransitionPrerequisites(requirement, to) {
   if (to === "assigned") return requirement.tasks.length > 0 && requirement.tasks.every((task) => task.assignee.trim().length > 0);
   if (to === "in-progress") return requirement.tasks.some((task) => task.state === "doing");
+  if (to === "review") return requirement.evidence.length > 0 && requirement.tasks.every((task) => task.state !== "doing");
   return true;
 }
 
@@ -97,6 +100,12 @@ export function validateTransition(requirement, input) {
   }
   if (input.to === "in-progress" && !meetsTransitionPrerequisites(requirement, "in-progress")) {
     return { code: "NO_DOING_TASK", message: "At least one task must be doing before entering in-progress", status: 409 };
+  }
+  if (input.to === "review" && requirement.evidence.length === 0) {
+    return { code: "EVIDENCE_REQUIRED", message: "At least one piece of evidence is required before review", status: 422 };
+  }
+  if (input.to === "review" && requirement.tasks.some((task) => task.state === "doing")) {
+    return { code: "TASKS_STILL_DOING", message: "All doing tasks must stop before review", status: 409 };
   }
   return null;
 }

@@ -14,6 +14,7 @@ export function followUpSignals(requirement, now = new Date()) {
   if (requirement.state === "planned") signals.push("approval");
   if (requirement.blocked || (requirement.tasks || []).some((task) => task.state === "blocked")) signals.push("blocked");
   if (requirement.verification) signals.push(requirement.verification.status);
+  if (requirement.evidence.some((item) => item.type === "manual" && item.result === "fail")) signals.push("failed-verification");
   const staleMs = Number(process.env.NEXT_STALE_MS ?? 7 * 24 * 60 * 60 * 1000);
   if (now.getTime() - new Date(requirement.updatedAt).getTime() >= staleMs) signals.push("stale");
   return signals;

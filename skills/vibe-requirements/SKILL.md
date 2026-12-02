@@ -95,6 +95,29 @@ node src/cli.mjs verify REQ-0001 --status missing-evidence --reason "..." --revi
 
 These follow-up records do not complete requirements or replace the later full evidence chain. `NEXT_STALE_MS` controls staleness; queries never call a model, remote service, or write facts. HTML queue filters and `next` use the same rules, including labels, state, blockers, follow-up signals, and text search.
 
+## Build the evidence chain
+
+Associate real commits by requirement ID, an optional branch, or an explicit SHA:
+
+```sh
+node src/cli.mjs evidence git REQ-0001 --task T-001 --revision 10
+node src/cli.mjs evidence git REQ-0001 --sha <sha> --task T-001 --revision 10
+```
+
+Git evidence keeps the SHA, commit title, commit time, and optional task link; duplicates by stable `git:<sha>` ID. Add human verification with notes and an optional HTTPS link:
+
+```sh
+node src/cli.mjs evidence manual REQ-0001 --note "..." --result pass --task T-001 --revision 11
+```
+
+Write only structured Agent self-reports—goal, actions, results, and open items. Never read or store raw transcripts, full prompts, or tool output. Preview redaction before writing:
+
+```sh
+node src/cli.mjs evidence summary REQ-0001 --goal "..." --action "..." --result "..." --open "..." --task T-001 --revision 12
+```
+
+Secrets and private user paths are redacted before persistence. Agent summaries remain self-reports, not independent tool verification. Evidence dedupes by stable source ID and records events. `review` requires at least one evidence item and no `doing` task.
+
 ## External edits and recovery
 
 Manual Markdown edits must increment the requirement's `revision` and update `updatedAt`; otherwise later writers cannot distinguish stale content by revision. The local service debounces valid changes and refreshes HTML through SSE. Never bypass schema validation or rewrite a damaged file just to make it parse.
