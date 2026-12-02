@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { analyzeRequirements } from "./diagnostics.mjs";
 import { followUpSignals } from "./follow-up.mjs";
+import { INDEX_VERSION } from "./index-version.mjs";
 
 export class RequirementIndex {
   /** @param {string} cwd */
@@ -29,7 +30,7 @@ export class RequirementIndex {
     }
     await mkdir(this.cacheDirectory, { recursive: true });
     const temporary = join(this.cacheDirectory, `${randomUUID()}.tmp`);
-    await writeFile(temporary, JSON.stringify({ version: 1, requirements, events }, null, 2), "utf8");
+    await writeFile(temporary, JSON.stringify({ version: INDEX_VERSION, requirements, events }, null, 2), "utf8");
     try {
       await rename(temporary, this.cachePath);
     } finally {
@@ -58,7 +59,17 @@ export class RequirementIndex {
   /** @returns {Promise<{requirements: import("./store.mjs").Requirement[]} | null>} */
   async read() {
     try {
-      return JSON.parse(await readFile(this.cachePath, "utf8"));
+      const cached = JSON.parse(await readFile(this.cachePath, "utf8"));
+      if (!cached || cached.version !== INDEX_VERSION || !Array.isArray(cached.requirements)) return null;
+      cached.requirements = cached.requirements.map((/** @type {import("./store.mjs").Requirement} */ requirement) => ({
+        ...requirement,
+        tasks: requirement.tasks || [],
+        labels: requirement.labels || [],
+        blocked: requirement.blocked === true,
+        blockedReason: requirement.blockedReason || "",
+        verification: requirement.verification || null,
+      }));
+      return cached;
     } catch {
       return null;
     }

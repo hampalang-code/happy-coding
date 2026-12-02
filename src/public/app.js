@@ -18,6 +18,7 @@
  * @property {string[]} labels
  * @property {boolean} blocked
  * @property {string} blockedReason
+ * @property {{status: "failed-verification" | "missing-evidence", reason: string} | null} verification
  *
  * @typedef {object} RequirementEvent
  * @property {string} type
@@ -41,7 +42,7 @@
  * @typedef {Error & {code?: string}} UiError
  */
 
-/** @type {{requirements: Requirement[], selected: Requirement | null, events: RequirementEvent[], actions: RequirementActions, diagnostics: Diagnostic[], editing: boolean, editBaseRevision: number, followUps: Record<string, string[]>, nextItems: {requirementId: string, title: string, kind: string, reason: string, action: string}[], filters: {q: string, state: string, label: string, followUp: string, blocked: boolean}}} */
+/** @type {{requirements: Requirement[], selected: Requirement | null, events: RequirementEvent[], actions: RequirementActions, diagnostics: Diagnostic[], editing: boolean, editBaseRevision: number, followUps: Record<string, string[]>, nextItems: {requirementId: string, title: string, kind: string, reason: string, action: string}[], taskStates: string[], taskUpdating: boolean, filters: {q: string, state: string, label: string, followUp: string, blocked: boolean}}} */
 const state = {
   requirements: [],
   selected: null,
@@ -52,6 +53,8 @@ const state = {
   editBaseRevision: 0,
   followUps: {},
   nextItems: [],
+  taskStates: [],
+  taskUpdating: false,
   filters: { q: "", state: "", label: "", followUp: "", blocked: false },
 };
 
@@ -160,14 +163,16 @@ async function refresh(selectId = state.selected?.id) {
     if (value) query.set(key, String(value));
   }
   try {
-    const [{ requirements, followUps }, { diagnostics }, { items }] = await Promise.all([
+    const [{ requirements, followUps }, { diagnostics }, { items }, { states }] = await Promise.all([
       request(`/api/requirements?${query}`),
       request("/api/diagnostics"),
-      request("/api/next"),
+      request(`/api/next?${query}`),
+      request("/api/task-states"),
     ]);
     state.requirements = requirements;
     state.followUps = followUps;
     state.nextItems = items;
+    state.taskStates = states;
     state.diagnostics = diagnostics;
     renderDiagnostics();
     renderNext();
@@ -415,31 +420,32 @@ function renderTasks() {
     stateLabel.textContent = "状态";
     const select = document.createElement("select");
     select.dataset.taskState = task.id;
-    for (const value of ["todo", "doing", "blocked", "done"]) {
+    for (const value of state.taskStates) {
       const option = document.createElement("option");
       option.value = value;
       option.textContent = value;
       option.selected = task.state === value;
       select.append(option);
     }
-    select.addEventListener("change", () => updateTask(task.id, { state: select.value }, select));
+    select.addEventListener("change", () => updateTask(task.id, { state: select.value }));
     stateLabel.append(select);
     const assigneeLabel = document.createElement("label");
     assigneeLabel.textContent = "执行者";
     const assignee = document.createElement("input");
     assignee.value = task.assignee;
     assignee.dataset.taskAssignee = task.id;
-    assignee.addEventListener("change", () => updateTask(task.id, { assignee: assignee.value }, assignee));
+    assignee.addEventListener("change", () => updateTask(task.id, { assignee: assignee.value }));
     assigneeLabel.append(assignee);
     item.append(title, stateLabel, assigneeLabel);
     elements.taskList.append(item);
   }
 }
 
-/** @param {string} taskId @param {Record<string, string>} changes @param {HTMLButtonElement | HTMLInputElement | HTMLSelectElement} control */
-async function updateTask(taskId, changes, control) {
+/** @param {string} taskId @param {Record<string, string>} changes */
+async function updateTask(taskId, changes) {
   if (!state.selected) return;
-  control.disabled = true;
+  state.taskUpdating = true;
+  setTaskControlsDisabled(true);
   try {
     await request(`/api/requirements/${state.selected.id}/tasks/${taskId}`, {
       method: "PATCH",
@@ -450,7 +456,15 @@ async function updateTask(taskId, changes, control) {
   } catch (error) {
     showAppError(error);
   } finally {
-    control.disabled = false;
+    state.taskUpdating = false;
+    setTaskControlsDisabled(false);
+  }
+}
+
+/** @param {boolean} disabled */
+function setTaskControlsDisabled(disabled) {
+  for (const control of document.querySelectorAll("#task-list select, #task-list input, #materialize-tasks, #task-add-form button, #task-add-form input, #toggle-block")) {
+    /** @type {HTMLButtonElement | HTMLInputElement | HTMLSelectElement} */ (control).disabled = disabled;
   }
 }
 

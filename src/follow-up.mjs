@@ -12,7 +12,8 @@ const priorities = {
 export function followUpSignals(requirement, now = new Date()) {
   const signals = [];
   if (requirement.state === "planned") signals.push("approval");
-  if (requirement.blocked || requirement.tasks.some((task) => task.state === "blocked")) signals.push("blocked");
+  if (requirement.blocked || (requirement.tasks || []).some((task) => task.state === "blocked")) signals.push("blocked");
+  if (requirement.verification) signals.push(requirement.verification.status);
   const staleMs = Number(process.env.NEXT_STALE_MS ?? 7 * 24 * 60 * 60 * 1000);
   if (now.getTime() - new Date(requirement.updatedAt).getTime() >= staleMs) signals.push("stale");
   return signals;
@@ -43,8 +44,7 @@ export function nextRequirements(requirements, now = new Date()) {
 function reasonFor(requirement, kind) {
   if (kind === "approval") return "planned 等待用户确认 ready";
   if (kind === "blocked") return requirement.blockedReason || "至少一个任务处于 blocked";
-  if (kind === "failed-verification") return "风险记录包含验证失败，需要先恢复检查";
-  if (kind === "missing-evidence") return "verifying 阶段仍有验收标准缺少证据";
+  if (kind === "failed-verification" || kind === "missing-evidence") return requirement.verification?.reason || "需要补齐验证";
   if (kind === "stale") return `自 ${requirement.updatedAt} 起未再更新`;
   return `当前状态为 ${requirement.state}，可以继续推进`;
 }

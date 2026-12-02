@@ -74,6 +74,13 @@ try {
       actor: optionalOption(args, "--actor"),
       reason: optionalOption(args, "--reason"),
     }), null, 2));
+  } else if (command === "verify") {
+    console.log(JSON.stringify(await store.recordVerification(args[0] || "", {
+      status: /** @type {"failed-verification" | "missing-evidence"} */ (option(args, "--status")),
+      reason: option(args, "--reason"),
+      expectedRevision: Number(option(args, "--revision")),
+      actor: optionalOption(args, "--actor"),
+    }), null, 2));
   } else if (command === "transition") {
     const expectedRevision = Number(option(args, "--revision"));
     console.log(JSON.stringify(await store.transition(args[0] || "", {
@@ -108,7 +115,10 @@ try {
       reason: optionalOption(args, "--reason"),
     }), null, 2));
   } else {
-    console.log("Commands: create --title <title> --problem <problem> | list [--all] | show <id> | update <id> [fields] --revision <number> | materialize <id> --revision <number> --assignee <agent> | task add <id> --title <title> --revision <number> [--assignee <agent>] | task update <id> <taskId> [--state <state>] [--assignee <agent>] --revision <number> | block <id> --blocked <boolean> --revision <number> [--reason <reason>] | transition <id> <state> --revision <number> [--actor <actor>] [--confirm] [--reason <reason>] | accept <id> --revision <number> --actor user [--reason <reason>] | archive <id> --revision <number> --actor user [--reason <reason>] | github-list | import <number> | doctor | reindex | serve [--port <port>]");
+    console.log("Commands: create --title <title> --problem <problem> | list [--all] | show <id> | update <id> [fields] --revision <number> | materialize <id> --revision <number> --assignee <agent> | task add <id> --title <title> --revision <number> [--assignee <agent>] | task update <id> <taskId> [--state <state>] [--assignee <agent>] --revision <number> | block <id> --blocked <boolean> --revision <number> [--reason <reason>] | verify <id> --status <status> --reason <reason> --revision <number> | transition <id> <state> --revision <number> [--actor <actor>] [--confirm] [--reason <reason>] | accept <id> --revision <number> --actor user [--reason <reason>] | archive <id> --revision <number> --actor user [--reason <reason>] | github-list | import <number> | doctor | reindex | serve [--port <port>]");
+  }
+  if (["create", "update", "transition", "archive", "materialize", "task", "block", "accept", "import", "verify"].includes(command)) {
+    await new RequirementIndex(process.cwd()).invalidate();
   }
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));

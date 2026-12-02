@@ -62,7 +62,7 @@ node src/cli.mjs block REQ-0001 --blocked true --revision 10 --reason "等待上
 node src/cli.mjs next
 ```
 
-`NEXT_STALE_MS` 控制 stale 阈值；`next` 查询不启动模型、不访问远程服务、不修改事实源。
+`NEXT_STALE_MS` 控制 stale 阈值；`next` 查询不启动模型、不访问远程服务、不修改事实源。可用 `verify` 显式记录 `failed-verification` 或 `missing-evidence` 跟进信号；这些记录不替代后续完整证据链。
 
 ## GitHub 导入
 

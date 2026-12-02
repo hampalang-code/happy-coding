@@ -67,10 +67,11 @@
             <option value="">全部状态</option>
             <option value="inbox">inbox</option><option value="triaged">triaged</option><option value="clarified">clarified</option>
             <option value="planned">planned</option><option value="ready">ready</option><option value="assigned">assigned</option><option value="in-progress">in-progress</option>
+            <option value="review">review</option><option value="verifying">verifying</option><option value="done">done</option>
           </select>
           <label for="filter-followUp">跟进信号</label>
           <select id="filter-followUp" name="followUp">
-            <option value="">全部事项</option><option value="approval">待人工门</option><option value="blocked">阻塞</option><option value="stale">长期未更新</option>
+            <option value="">全部事项</option><option value="approval">待人工门</option><option value="blocked">阻塞</option><option value="failed-verification">失败验证</option><option value="missing-evidence">缺少证据</option><option value="stale">长期未更新</option>
           </select>
           <label for="filter-label">标签</label>
           <input id="filter-label" name="label" placeholder="例如 release" autocomplete="off">

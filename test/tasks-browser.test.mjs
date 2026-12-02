@@ -33,6 +33,8 @@ test("HTML 完成任务分配、四态、阻塞 next 和全部队列筛选", { t
   await page.locator('[data-task-state="T-001"]').selectOption("done");
   await page.waitForFunction(() => document.querySelector('[data-task-state="T-001"]')?.value === "done");
   assert.equal(await page.locator("#detail-state").textContent(), "in-progress");
+  await page.locator('[data-task-state="T-002"]').selectOption("blocked");
+  await page.waitForFunction(() => document.querySelector('[data-task-state="T-002"]')?.value === "blocked");
 
   await page.locator("#task-title").fill("补充界面任务");
   await page.locator("#task-add-form button[type=submit]").click();

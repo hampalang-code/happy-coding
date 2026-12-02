@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node src/cli.mjs serve",
     "test": "node --test test/*.test.mjs",
-    "test:api": "node --test test/api.test.mjs test/lifecycle.test.mjs test/review-regression.test.mjs test/diagnostics.test.mjs test/index-rebuild.test.mjs test/github-import.test.mjs test/tasks.test.mjs test/next.test.mjs",
+    "test:api": "node --test test/api.test.mjs test/lifecycle.test.mjs test/review-*.test.mjs test/diagnostics.test.mjs test/index-rebuild.test.mjs test/github-import.test.mjs test/tasks.test.mjs test/next.test.mjs",
     "test:cli": "node --test test/cli.test.mjs",
     "test:browser": "node --test test/browser.test.mjs test/lifecycle-browser.test.mjs test/live-sync.test.mjs test/diagnostics-browser.test.mjs test/github-import-browser.test.mjs test/tasks-browser.test.mjs",
     "typecheck": "tsc --noEmit"

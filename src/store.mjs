@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { formatRequirementId, isRequirementId, REQUIREMENT_FILE_PATTERN, requirementIdNumber } from "./requirement-id.mjs";
 import { isRequirementState, validateTransition } from "./lifecycle.mjs";
 import { isGithubRequirement } from "./github-mapping.mjs";
+import { isTaskState } from "./task-rules.mjs";
 
 /**
  * @typedef {object} Requirement
@@ -25,6 +26,7 @@ import { isGithubRequirement } from "./github-mapping.mjs";
  * @property {string[]} labels
  * @property {boolean} blocked
  * @property {string} blockedReason
+ * @property {{status: "failed-verification" | "missing-evidence", reason: string} | null} verification
  * @property {string} [sourceHash]
  * @property {boolean} [externalModified]
  */
@@ -111,6 +113,7 @@ export class RequirementStore {
         labels: [],
         blocked: false,
         blockedReason: "",
+        verification: null,
       };
       const event = {
         eventId: randomUUID(),
@@ -157,6 +160,7 @@ export class RequirementStore {
         labels: [],
         blocked: false,
         blockedReason: "",
+        verification: null,
       };
       const event = {
         eventId: randomUUID(),
@@ -211,6 +215,30 @@ export class RequirementStore {
 
   /**
    * @param {string} id
+   * @param {{status: "failed-verification" | "missing-evidence", reason: string, expectedRevision: number, actor?: string}} input
+   */
+  async recordVerification(id, input) {
+    return this.mutate(id, input.expectedRevision, (current) => {
+      if (!["failed-verification", "missing-evidence"].includes(input.status)) throw new DomainError("VALIDATION_ERROR", "Invalid verification status", 400);
+      const reason = requiredText(input.reason, "reason");
+      const now = new Date().toISOString();
+      const requirement = { ...current, verification: { status: input.status, reason }, revision: current.revision + 1, updatedAt: now };
+      const event = {
+        eventId: randomUUID(),
+        type: "verification.recorded",
+        requirementId: id,
+        revision: requirement.revision,
+        actor: input.actor || "agent",
+        reason,
+        at: now,
+        data: requirement.verification,
+      };
+      return { requirement, event };
+    });
+  }
+
+  /**
+   * @param {string} id
    * @param {{title: string, assignee?: string, expectedRevision: number, actor?: string, reason?: string}} input
    */
   async createTask(id, input) {
@@ -247,7 +275,7 @@ export class RequirementStore {
       if (!task) throw new DomainError("NOT_FOUND", `Task ${taskId} does not exist on ${id}`, 404);
       const title = input.title === undefined ? task.title : requiredText(input.title, "title");
       const state = input.state === undefined ? task.state : input.state;
-      if (!["todo", "doing", "blocked", "done"].includes(state)) throw new DomainError("VALIDATION_ERROR", "Invalid task state", 400);
+      if (!isTaskState(state)) throw new DomainError("VALIDATION_ERROR", "Invalid task state", 400);
       const assignee = input.assignee === undefined ? task.assignee : input.assignee;
       if (typeof assignee !== "string") throw new DomainError("VALIDATION_ERROR", "assignee must be a string", 400);
       const reason = input.reason || "";
@@ -592,6 +620,7 @@ function serializeRequirement(requirement) {
     `labels: ${JSON.stringify(requirement.labels)}`,
     `blocked: ${requirement.blocked}`,
     `blockedReason: ${JSON.stringify(requirement.blockedReason)}`,
+    `verification: ${JSON.stringify(requirement.verification)}`,
     `remote: ${JSON.stringify(requirement.remote)}`,
     `revision: ${requirement.revision}`,
     `createdAt: ${JSON.stringify(requirement.createdAt)}`,
@@ -655,6 +684,7 @@ export function parseRequirement(source, expectedId) {
     const labels = parseStringList(fields.labels, "labels");
     const blocked = fields.blocked === undefined ? false : fields.blocked === "true" ? true : fields.blocked === "false" ? false : null;
     const blockedReason = fields.blockedReason === undefined ? "" : JSON.parse(fields.blockedReason);
+    const verification = fields.verification === undefined ? null : parseVerification(fields.verification);
     const remote = fields.remote === undefined ? null : parseRemote(JSON.parse(fields.remote));
     if (id !== expectedId || !isRequirementState(state) || !Number.isSafeInteger(revision) || revision < 1 || typeof blocked !== "boolean" || typeof blockedReason !== "string") {
       throw new Error("Invalid requirement fields");
@@ -673,6 +703,7 @@ export function parseRequirement(source, expectedId) {
       labels,
       blocked,
       blockedReason,
+      verification,
       revision,
       createdAt: requiredText(createdAt, "createdAt"),
       updatedAt: requiredText(updatedAt, "updatedAt"),
@@ -691,6 +722,16 @@ function assertId(id) {
   if (!isRequirementId(id)) throw new DomainError("INVALID_ID", "Requirement ID must look like REQ-0001", 400);
 }
 
+/** @param {string} source @returns {Requirement["verification"]} */
+function parseVerification(source) {
+  const value = JSON.parse(source);
+  if (value === null) return null;
+  if (typeof value !== "object" || Array.isArray(value) || !["failed-verification", "missing-evidence"].includes(value.status) || typeof value.reason !== "string" || !value.reason.trim()) {
+    throw new DomainError("INVALID_VERIFICATION", "Invalid verification metadata", 422);
+  }
+  return { status: value.status, reason: value.reason };
+}
+
 /** @param {string | undefined} source @returns {Requirement["tasks"]} */
 function parseTasks(source) {
   if (source === undefined) return [];
@@ -698,7 +739,7 @@ function parseTasks(source) {
   if (!Array.isArray(value)) throw new DomainError("INVALID_TASKS", "tasks must be an array", 422);
   const ids = new Set();
   return value.map((task) => {
-    if (!task || typeof task !== "object" || !/^T-\d{3}$/.test(task.id) || ids.has(task.id) || !["todo", "doing", "blocked", "done"].includes(task.state) || typeof task.assignee !== "string") {
+    if (!task || typeof task !== "object" || !/^T-\d{3}$/.test(task.id) || ids.has(task.id) || !isTaskState(task.state) || typeof task.assignee !== "string") {
       throw new DomainError("INVALID_TASKS", "Invalid task metadata", 422);
     }
     ids.add(task.id);

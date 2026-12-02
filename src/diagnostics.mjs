@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { isRequirementState } from "./lifecycle.mjs";
 import { DomainError, parseRequirement } from "./store.mjs";
 import { REQUIREMENT_FILE_PATTERN } from "./requirement-id.mjs";
+import { INDEX_VERSION } from "./index-version.mjs";
 
 /**
  * @typedef {object} Diagnostic
@@ -112,7 +113,8 @@ export async function analyzeRequirements(cwd) {
 export async function diagnoseWorkspace(cwd) {
   const result = await analyzeRequirements(cwd);
   try {
-    JSON.parse(await readFile(join(cwd, ".requirements", ".cache", "index.json"), "utf8"));
+    const cached = JSON.parse(await readFile(join(cwd, ".requirements", ".cache", "index.json"), "utf8"));
+    if (cached.version !== INDEX_VERSION) result.diagnostics.push(issue("INDEX_CORRUPT", "Derived requirement index has an unsupported version", ".requirements/.cache/index.json"));
   } catch (error) {
     if (!(typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")) {
       result.diagnostics.push(issue("INDEX_CORRUPT", "Derived requirement index is unreadable or invalid", ".requirements/.cache/index.json"));
