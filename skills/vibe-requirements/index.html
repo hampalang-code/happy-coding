@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vibe Requirements · 需求协作台</title>
+  <style>
+    :root[data-theme="dark"] {
+      --bg: #0e1015; --panel: #141720; --panel-2: #1a1e2a; --border: rgba(255,255,255,0.1);
+      --fg: #eef1f7; --muted: #8f98ab; --accent: #3b82f6; --accent-soft: rgba(59,130,246,0.16);
+      --ok: #10b981; --ok-soft: rgba(16,185,129,0.14); --danger: #ef4444;
+    }
+    :root[data-theme="light"] {
+      --bg: #f6f7f9; --panel: #ffffff; --panel-2: #f1f3f7; --border: rgba(15,23,42,0.12);
+      --fg: #111827; --muted: #64748b; --accent: #2563eb; --accent-soft: rgba(37,99,235,0.1);
+      --ok: #059669; --ok-soft: rgba(5,150,105,0.12); --danger: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+    button, input, textarea, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    .app { display: grid; grid-template-rows: 56px 1fr; height: 100vh; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; padding: 0 20px; border-bottom: 1px solid var(--border); background: var(--panel); }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; }
+    .brand .tag { font-size: 12px; color: var(--muted); padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; }
+    .topbar-right { display: flex; align-items: center; gap: 10px; }
+    .btn { padding: 7px 13px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); transition: 120ms; }
+    .btn:hover { border-color: var(--muted); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    .btn.ok { background: var(--ok); border-color: var(--ok); color: #fff; font-weight: 600; }
+    .btn.icon { padding: 4px 8px; font-size: 12px; }
+    .btn.danger:hover { border-color: var(--danger); color: var(--danger); }
+
+    .grid { display: grid; grid-template-columns: 270px minmax(0, 1fr) 330px; min-height: 0; }
+    .pane { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--panel); }
+    .pane:last-child { border-right: none; }
+    .pane-head { padding: 14px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .pane-head h2 { margin: 0; font-size: 14px; font-weight: 600; }
+    .pane-body { flex: 1; overflow-y: auto; padding: 14px 16px; min-height: 0; }
+
+    /* Left: Requirements list */
+    .req-list { display: flex; flex-direction: column; gap: 8px; }
+    .req-item { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); display: flex; flex-direction: column; gap: 6px; cursor: pointer; }
+    .req-item.active { border-color: var(--accent); background: var(--accent-soft); }
+    .req-item-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .req-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .req-stage { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .req-actions { display: flex; gap: 6px; }
+
+    /* Center: Stage tabs + Editor + Composer */
+    .center-pane { background: var(--bg); }
+    .tabs { display: flex; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--panel); }
+    .tab { padding: 7px 14px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--muted); font-weight: 600; }
+    .tab[aria-selected="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--fg); }
+    .doc-editor { width: 100%; height: 100%; min-height: 300px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); resize: none; font-family: "Cascadia Code", "JetBrains Mono", monospace; font-size: 13px; line-height: 1.65; }
+    .task-list { display: flex; flex-direction: column; gap: 8px; }
+    .task-row { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
+    .task-row input[type="text"] { flex: 1; background: transparent; border: none; outline: none; }
+    .task-row select { background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font-size: 12px; }
+    .task-add { display: flex; gap: 8px; margin-top: 10px; }
+    .task-add input { flex: 1; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); }
+    .composer { padding: 12px 16px; border-top: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; gap: 8px; }
+    .composer textarea { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); resize: vertical; }
+    .composer-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+
+    /* Right: Agent status + Thread */
+    .agent-card { padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2); margin-bottom: 14px; }
+    .agent-card[data-status="waiting"] { border-color: var(--ok); background: var(--ok-soft); }
+    .agent-card[data-status="working"] { border-color: var(--accent); background: var(--accent-soft); }
+    .agent-line { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-bottom: 4px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+    .agent-card[data-status="waiting"] .dot { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+    .agent-card[data-status="working"] .dot { background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+    .agent-msg { font-size: 13px; color: var(--muted); margin: 0; }
+    .thread { display: flex; flex-direction: column; gap: 10px; }
+    .msg { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2); }
+    .msg.user { border-left: 3px solid var(--accent); }
+    .msg.agent { border-left: 3px solid var(--ok); }
+    .msg-head { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    .msg-text { margin: 0; white-space: pre-wrap; word-break: break-word; }
+    .empty { color: var(--muted); text-align: center; padding: 36px 12px; }
+    .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); padding: 8px 16px; border-radius: 999px; background: var(--fg); color: var(--bg); font-size: 13px; font-weight: 600; }
+    @media (max-width: 960px) { .grid { grid-template-columns: 1fr; overflow-y: auto; } .pane { border-right: none; border-bottom: 1px solid var(--border); } }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span>Vibe Requirements</span>
+        <span class="tag" id="project-name">project</span>
+      </div>
+      <div class="topbar-right">
+        <button class="btn" id="toggle-theme" type="button">切换浅色</button>
+      </div>
+    </header>
+
+    <main class="grid">
+      <!-- Left: Requirements List -->
+      <aside class="pane" aria-label="需求列表">
+        <div class="pane-head">
+          <h2>需求列表</h2>
+          <button class="btn primary icon" id="add-req" type="button">+ 新建</button>
+        </div>
+        <div class="pane-body">
+          <div class="req-list" id="req-list"></div>
+        </div>
+      </aside>
+
+      <!-- Center: Requirement Detail (4 Tabs + Composer) -->
+      <section class="pane center-pane" aria-label="需求详情">
+        <div class="pane-head">
+          <h2 id="detail-title">请选择或新建一条需求</h2>
+          <span class="req-stage" id="detail-stage"></span>
+        </div>
+        <div class="tabs" role="tablist">
+          <button class="tab" type="button" role="tab" data-tab="requirement" aria-selected="true">1. 需求</button>
+          <button class="tab" type="button" role="tab" data-tab="design" aria-selected="false">2. 设计</button>
+          <button class="tab" type="button" role="tab" data-tab="plan" aria-selected="false">3. 计划</button>
+          <button class="tab" type="button" role="tab" data-tab="tasks" aria-selected="false">4. 任务</button>
+        </div>
+        <div class="pane-body" id="center-body">
+          <div class="empty" id="center-empty">在左侧新建或选择一条需求开始协作。</div>
+          <textarea class="doc-editor" id="doc-editor" hidden placeholder="在此编辑 Markdown 内容…"></textarea>
+          <div id="tasks-view" hidden>
+            <div class="task-list" id="task-list"></div>
+            <form class="task-add" id="task-add-form">
+              <input id="task-new-title" type="text" placeholder="添加一条新任务…" autocomplete="off">
+              <button class="btn" type="submit">添加任务</button>
+            </form>
+          </div>
+        </div>
+        <div class="composer">
+          <textarea id="reply-input" rows="2" placeholder="输入反馈或指令，发送给 Coding Agent…"></textarea>
+          <div class="composer-actions">
+            <button class="btn" id="send-feedback" type="button">发送给 Agent</button>
+            <button class="btn ok" id="approve-stage" type="button">批准并进入下一阶段</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Agent Status + Conversation Thread -->
+      <aside class="pane" aria-label="Agent 对话与状态">
+        <div class="pane-head">
+          <h2>Agent 动态与对话</h2>
+        </div>
+        <div class="pane-body">
+          <div class="agent-card" id="agent-card" data-status="idle">
+            <div class="agent-line"><span class="dot"></span><span id="agent-status-text">Agent 空闲</span></div>
+            <p class="agent-msg" id="agent-status-msg">等待 Agent 连接或你在页面发送反馈。</p>
+          </div>
+          <div class="thread" id="thread-list"></div>
+        </div>
+      </aside>
+    </main>
+  </div>
+  <div class="toast" id="toast" hidden></div>
+
+  <script>
+    const state = {
+      data: { project: "project", agent: { status: "idle", message: "", handled: 0 }, activeId: null, requirements: [] },
+      selectedId: null,
+      activeTab: "requirement",
+      dirtyDoc: false,
+      localTasks: [],
+      dirtyTasks: false,
+    };
+
+    const $ = (id) => document.getElementById(id);
+    function showToast(text) {
+      const el = $("toast");
+      el.textContent = text;
+      el.hidden = false;
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => { el.hidden = true; }, 2200);
+    }
+
+    async function postEvent(payload) {
+      const res = await fetch("/api/event", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error("发送失败");
+      return res.json();
+    }
+
+    function currentReq() {
+      return state.data.requirements.find((r) => r.id === state.selectedId) || null;
+    }
+
+    function render() {
+      $("project-name").textContent = state.data.project || "project";
+      renderList();
+      renderCenter();
+      renderRight();
+    }
+
+    function renderList() {
+      const list = $("req-list");
+      list.replaceChildren();
+      if (state.data.requirements.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.textContent = "还没有需求，点右上角 + 新建。";
+        list.append(empty);
+        return;
+      }
+      for (const req of state.data.requirements) {
+        const card = document.createElement("div");
+        card.className = "req-item" + (req.id === state.selectedId ? " active" : "");
+        card.dataset.reqId = req.id;
+        card.addEventListener("click", () => {
+          state.selectedId = req.id;
+          state.dirtyDoc = false;
+          state.dirtyTasks = false;
+          state.activeTab = ["requirement", "design", "plan", "tasks"].includes(req.stage) ? req.stage : "requirement";
+          render();
+        });
+        const top = document.createElement("div");
+        top.className = "req-item-top";
+        const title = document.createElement("span");
+        title.className = "req-title";
+        title.textContent = req.title;
+        const stage = document.createElement("span");
+        stage.className = "req-stage";
+        stage.textContent = req.stage;
+        top.append(title, stage);
+
+        const actions = document.createElement("div");
+        actions.className = "req-actions";
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "btn icon";
+        editBtn.textContent = "重命名";
+        editBtn.dataset.renameReq = req.id;
+        editBtn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const nextTitle = prompt("修改需求标题", req.title);
+          if (!nextTitle || !nextTitle.trim()) return;
+          req.title = nextTitle.trim();
+          render();
+          await postEvent({ kind: "req.rename", id: req.id, title: req.title });
+          showToast("已重命名并通知 Agent");
+        });
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn icon danger";
+        delBtn.textContent = "删除";
+        delBtn.dataset.deleteReq = req.id;
+        delBtn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          state.data.requirements = state.data.requirements.filter((r) => r.id !== req.id);
+          if (state.selectedId === req.id) state.selectedId = state.data.requirements[0]?.id || null;
+          render();
+          await postEvent({ kind: "req.delete", id: req.id });
+          showToast("已删除并通知 Agent");
+        });
+        actions.append(editBtn, delBtn);
+        card.append(top, actions);
+        list.append(card);
+      }
+    }
+
+    function renderCenter() {
+      const req = currentReq();
+      for (const btn of document.querySelectorAll("[data-tab]")) {
+        btn.setAttribute("aria-selected", String(btn.dataset.tab === state.activeTab));
+      }
+      $("center-empty").hidden = Boolean(req);
+      $("doc-editor").hidden = !req || state.activeTab === "tasks";
+      $("tasks-view").hidden = !req || state.activeTab !== "tasks";
+      $("detail-title").textContent = req ? req.title : "请选择或新建一条需求";
+      $("detail-stage").textContent = req ? `当前阶段：${req.stage}` : "";
+      if (!req) return;
+
+      if (state.activeTab !== "tasks" && !state.dirtyDoc) {
+        $("doc-editor").value = req[state.activeTab] || "";
+      }
+      if (state.activeTab === "tasks") {
+        if (!state.dirtyTasks) state.localTasks = structuredClone(req.tasks || []);
+        renderTasks();
+      }
+    }
+
+    function renderTasks() {
+      const list = $("task-list");
+      list.replaceChildren();
+      if (state.localTasks.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.textContent = "暂无任务，可在下方添加或等待 Agent 生成。";
+        list.append(empty);
+        return;
+      }
+      for (const task of state.localTasks) {
+        const row = document.createElement("div");
+        row.className = "task-row";
+        row.dataset.taskId = task.id;
+        const select = document.createElement("select");
+        for (const st of ["todo", "doing", "done"]) {
+          const opt = document.createElement("option");
+          opt.value = st;
+          opt.textContent = st === "todo" ? "待办" : st === "doing" ? "进行中" : "已完成";
+          opt.selected = task.status === st;
+          select.append(opt);
+        }
+        select.addEventListener("change", () => { task.status = select.value; state.dirtyTasks = true; });
+        const input = document.createElement("input");
+        input.type = "text";
+        input.value = task.title;
+        input.addEventListener("input", () => { task.title = input.value; state.dirtyTasks = true; });
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "btn icon danger";
+        del.textContent = "删";
+        del.addEventListener("click", () => {
+          state.localTasks = state.localTasks.filter((t) => t.id !== task.id);
+          state.dirtyTasks = true;
+          renderTasks();
+        });
+        row.append(select, input, del);
+        list.append(row);
+      }
+    }
+
+    function renderRight() {
+      const agent = state.data.agent || { status: "idle", message: "" };
+      $("agent-card").dataset.status = agent.status;
+      $("agent-status-text").textContent = agent.status === "waiting"
+        ? "Agent 正在等待你的反馈"
+        : agent.status === "working"
+          ? "Agent 正在工作中…"
+          : "Agent 空闲";
+      $("agent-status-msg").textContent = agent.message || "等待 Agent 连接或你在页面发送反馈。";
+
+      const thread = $("thread-list");
+      thread.replaceChildren();
+      const req = currentReq();
+      const items = req?.thread || [];
+      if (items.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.textContent = "还没有对话记录。";
+        thread.append(empty);
+        return;
+      }
+      for (const item of items) {
+        const card = document.createElement("div");
+        card.className = `msg ${item.who || "agent"}`;
+        const head = document.createElement("div");
+        head.className = "msg-head";
+        head.textContent = `${item.who === "user" ? "你" : "Agent"} · ${item.stage || ""}${item.action ? ` · ${item.action}` : ""}`;
+        const text = document.createElement("p");
+        text.className = "msg-text";
+        text.textContent = item.text;
+        card.append(head, text);
+        thread.append(card);
+      }
+    }
+
+    $("toggle-theme").addEventListener("click", () => {
+      const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      document.documentElement.dataset.theme = next;
+      $("toggle-theme").textContent = next === "dark" ? "切换浅色" : "切换深色";
+    });
+
+    $("add-req").addEventListener("click", async () => {
+      const title = prompt("输入新需求标题");
+      if (!title || !title.trim()) return;
+      const id = `req-${Date.now().toString(36)}`;
+      const created = { id, title: title.trim(), stage: "requirement", requirement: "", design: "", plan: "", tasks: [], thread: [] };
+      state.data.requirements.push(created);
+      state.selectedId = id;
+      state.activeTab = "requirement";
+      state.dirtyDoc = false;
+      render();
+      await postEvent({ kind: "req.create", id, title: created.title });
+      showToast("已新建需求并通知 Agent");
+    });
+
+    for (const btn of document.querySelectorAll("[data-tab]")) {
+      btn.addEventListener("click", () => {
+        state.activeTab = btn.dataset.tab;
+        state.dirtyDoc = false;
+        state.dirtyTasks = false;
+        renderCenter();
+      });
+    }
+
+    $("doc-editor").addEventListener("input", () => { state.dirtyDoc = true; });
+
+    $("task-add-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const input = $("task-new-title");
+      if (!input.value.trim()) return;
+      state.localTasks.push({ id: `t-${Date.now().toString(36)}`, title: input.value.trim(), status: "todo" });
+      input.value = "";
+      state.dirtyTasks = true;
+      renderTasks();
+    });
+
+    async function sendStage(kind) {
+      const req = currentReq();
+      if (!req) return showToast("请先选择一条需求");
+      const text = $("reply-input").value.trim();
+      const payload = {
+        kind,
+        id: req.id,
+        stage: state.activeTab,
+        text,
+        ...(state.activeTab === "tasks" ? { tasks: state.localTasks } : { content: $("doc-editor").value }),
+      };
+      await postEvent(payload);
+      req.thread = [...(req.thread || []), { who: "user", stage: state.activeTab, action: kind === "stage.approve" ? "approve" : "feedback", text: text || "已提交编辑" }];
+      if (state.activeTab === "tasks") req.tasks = structuredClone(state.localTasks);
+      else req[state.activeTab] = $("doc-editor").value;
+      $("reply-input").value = "";
+      state.dirtyDoc = false;
+      state.dirtyTasks = false;
+      render();
+      showToast(kind === "stage.approve" ? "已批准并通知 Agent 进入下一阶段" : "已发送给 Agent");
+    }
+
+    $("send-feedback").addEventListener("click", () => sendStage("stage.send"));
+    $("approve-stage").addEventListener("click", () => sendStage("stage.approve"));
+
+    async function syncState() {
+      try {
+        const res = await fetch("/api/state", { cache: "no-store" });
+        if (!res.ok) return;
+        const { state: remote } = await res.json();
+        state.data = remote;
+        if (!state.selectedId || !remote.requirements.some((r) => r.id === state.selectedId)) {
+          state.selectedId = remote.activeId || remote.requirements[0]?.id || null;
+        }
+        render();
+      } catch { /* retry next tick */ }
+    }
+
+    syncState();
+    setInterval(syncState, 1000);
+  </script>
+</body>
+</html>

@@ -1,18 +1,12 @@
 {
   "name": "vibe-requirements",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Local-first requirement tracing for vibe coding",
-  "bin": {
-    "vibe-requirements": "./src/cli.mjs"
-  },
+  "description": "Self-contained local-first Agent ↔ HTML requirements collaboration skill",
   "scripts": {
-    "start": "node src/cli.mjs serve",
+    "start": "node skills/vibe-requirements/server.mjs serve",
     "test": "node --test test/*.test.mjs",
-    "test:api": "node --test test/api.test.mjs test/lifecycle.test.mjs test/review-*.test.mjs test/diagnostics.test.mjs test/index-rebuild.test.mjs test/github-import.test.mjs test/github-publish.test.mjs test/github-comments.test.mjs test/github-pr-evidence.test.mjs test/tasks.test.mjs test/next.test.mjs test/evidence.test.mjs test/verification.test.mjs test/feedback.test.mjs",
-    "test:cli": "node --test test/cli.test.mjs",
-    "test:browser": "node --test test/browser.test.mjs test/lifecycle-browser.test.mjs test/live-sync.test.mjs test/diagnostics-browser.test.mjs test/github-import-browser.test.mjs test/github-publish-browser.test.mjs test/github-comments-browser.test.mjs test/github-pr-evidence-browser.test.mjs test/tasks-browser.test.mjs test/evidence-browser.test.mjs test/verification-browser.test.mjs test/feedback-browser.test.mjs test/workbench-a11y.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "engines": {
