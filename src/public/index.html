@@ -9,6 +9,7 @@
   <script src="/app.js" defer></script>
 </head>
 <body>
+  <a class="skip-link" href="#detail-heading">跳到需求详情</a>
   <div class="ambient-field" aria-hidden="true"></div>
 
   <header class="topbar" data-od-id="topbar">
@@ -27,6 +28,9 @@
     </div>
     <div class="topbar-actions">
       <span class="local-status"><span class="status-dot" aria-hidden="true"></span>本地事实源</span>
+      <button class="button secondary" id="toggle-left-pane" type="button" aria-expanded="true" aria-controls="queue-panel">折叠队列</button>
+      <button class="button secondary" id="toggle-right-pane" type="button" aria-expanded="true" aria-controls="activity-panel">折叠证据</button>
+      <button class="button secondary" id="toggle-static-bg" type="button" aria-pressed="false">静态背景</button>
       <button class="button secondary" id="import-github" type="button">导入 GitHub</button>
       <button class="button primary" id="new-requirement" type="button">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
@@ -48,8 +52,8 @@
     </details>
   </section>
 
-  <main class="workbench">
-    <aside class="panel queue-panel" aria-labelledby="queue-title" data-od-id="requirement-queue">
+  <main class="workbench" id="workbench">
+    <aside class="panel queue-panel" id="queue-panel" aria-labelledby="queue-title" data-od-id="requirement-queue">
       <div class="panel-heading">
         <div>
           <p class="section-kicker">CAPTURE</p>
@@ -206,7 +210,7 @@
       </article>
     </section>
 
-    <aside class="panel activity-panel" aria-labelledby="activity-title" data-od-id="requirement-activity">
+    <aside class="panel activity-panel" id="activity-panel" aria-labelledby="activity-title" data-od-id="requirement-activity">
       <div class="panel-heading">
         <div>
           <p class="section-kicker">EVIDENCE</p>

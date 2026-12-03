@@ -1147,6 +1147,27 @@ query("#confirm-pr", HTMLButtonElement).addEventListener("click", async () => {
   }
 });
 
+query("#toggle-left-pane", HTMLButtonElement).addEventListener("click", (event) => {
+  const collapsed = document.body.classList.toggle("left-collapsed");
+  const button = /** @type {HTMLButtonElement} */ (event.currentTarget);
+  button.setAttribute("aria-expanded", String(!collapsed));
+  button.textContent = collapsed ? "展开队列" : "折叠队列";
+});
+
+query("#toggle-right-pane", HTMLButtonElement).addEventListener("click", (event) => {
+  const collapsed = document.body.classList.toggle("right-collapsed");
+  const button = /** @type {HTMLButtonElement} */ (event.currentTarget);
+  button.setAttribute("aria-expanded", String(!collapsed));
+  button.textContent = collapsed ? "展开证据" : "折叠证据";
+});
+
+query("#toggle-static-bg", HTMLButtonElement).addEventListener("click", (event) => {
+  const active = document.body.classList.toggle("static-bg");
+  const button = /** @type {HTMLButtonElement} */ (event.currentTarget);
+  button.setAttribute("aria-pressed", String(active));
+  button.textContent = active ? "动态背景" : "静态背景";
+});
+
 for (const id of ["#new-requirement", "#empty-create"]) {
   query(id, HTMLElement).addEventListener("click", openCreateDialog);
 }
