@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "description": "Local-first requirement tracing for vibe coding",
+  "bin": {
+    "vibe-requirements": "./src/cli.mjs"
+  },
   "scripts": {
     "start": "node src/cli.mjs serve",
     "test": "node --test test/*.test.mjs",
