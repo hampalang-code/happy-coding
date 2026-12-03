@@ -5,6 +5,7 @@ import { diagnoseWorkspace } from "./diagnostics.mjs";
 import { RequirementIndex } from "./index.mjs";
 import { GithubImporter } from "./github.mjs";
 import { nextRequirements } from "./follow-up.mjs";
+import { getHostAdapterSpec, listHostAdapters } from "./host-adapters.mjs";
 
 const [command = "help", ...args] = process.argv.slice(2);
 const store = new RequirementStore(process.cwd());
@@ -177,6 +178,10 @@ try {
     }
   } else if (command === "sync-comments") {
     console.log(JSON.stringify(await new GithubImporter(process.cwd(), store).syncComments(args[0] || ""), null, 2));
+  } else if (command === "adapter" && args[0] === "list") {
+    console.log(JSON.stringify(listHostAdapters(), null, 2));
+  } else if (command === "adapter" && args[0] === "info") {
+    console.log(JSON.stringify(getHostAdapterSpec(args[1] || ""), null, 2));
   } else if (command === "doctor") {
     const report = await diagnoseWorkspace(process.cwd());
     console.log(JSON.stringify({ ok: report.ok, diagnostics: report.diagnostics }, null, 2));
