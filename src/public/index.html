@@ -124,6 +124,35 @@
         </div>
         <h2 class="detail-title" id="detail-title"></h2>
         <a class="remote-link" id="remote-link" target="_blank" rel="noopener noreferrer" hidden></a>
+
+        <section class="collab-studio" id="collab-studio" aria-label="Agent 实时协作工作区">
+          <div class="agent-status-banner" id="agent-status-banner" data-agent-state="idle" role="status">
+            <span class="agent-pulse" aria-hidden="true"></span>
+            <strong id="agent-status-title">Agent 空闲</strong>
+            <span id="agent-status-message">你可以直接编辑文档或留言，唤醒 Agent 继续工作。</span>
+          </div>
+          <div class="stage-tabs" id="stage-tabs" role="tablist" aria-label="四阶段协作视图">
+            <button class="stage-tab" type="button" role="tab" data-stage-tab="requirement" aria-selected="true">1. 需求</button>
+            <button class="stage-tab" type="button" role="tab" data-stage-tab="design" aria-selected="false">2. 设计</button>
+            <button class="stage-tab" type="button" role="tab" data-stage-tab="plan" aria-selected="false">3. 计划</button>
+            <button class="stage-tab" type="button" role="tab" data-stage-tab="tasks" aria-selected="false">4. 任务</button>
+          </div>
+          <div class="collab-editor-wrap" id="collab-editor-wrap">
+            <label for="collab-doc-editor" id="collab-doc-label">需求文档（可直接编辑 Markdown）</label>
+            <textarea id="collab-doc-editor" rows="8" placeholder="在此直接编写或修订当前阶段的 Markdown 内容…"></textarea>
+          </div>
+          <div class="collab-thread" id="collab-thread" aria-label="协作回复记录"></div>
+          <div class="collab-composer">
+            <label for="collab-reply-input">给 Agent 的反馈或指令</label>
+            <textarea id="collab-reply-input" rows="2" placeholder="输入修改意见、补充需求或批准说明…"></textarea>
+            <div class="form-actions">
+              <button class="button secondary" id="collab-save-draft" type="button">保存草稿</button>
+              <button class="button secondary" id="collab-send-feedback" type="button">发送反馈（修改当前阶段）</button>
+              <button class="button primary" id="collab-approve-stage" type="button">批准并继续下一阶段</button>
+            </div>
+          </div>
+        </section>
+
         <section class="problem-section" aria-labelledby="problem-heading">
           <h3 id="problem-heading">问题陈述</h3>
           <p id="detail-problem"></p>

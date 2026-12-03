@@ -24,6 +24,11 @@
  * @property {string} reopenedReason
  * @property {{id: string, relation: string, feedbackId?: string}[]} relatedRequirements
  * @property {{id: string, body: string, source: string, author: string, classification: string, suggestedClassification?: string, reason?: string, relatedRequirementId?: string, remoteCommentId?: string, remoteUrl?: string, remoteCreatedAt?: string, syncedAt?: string, untrusted?: boolean, createdAt: string}[]} feedback
+ * @property {"requirement" | "design" | "plan" | "tasks" | "done"} [stage]
+ * @property {string} [designDoc]
+ * @property {string} [planDoc]
+ * @property {{state: "idle" | "working" | "waiting", stage: string, message: string, updatedAt: string}} [agentStatus]
+ * @property {{id: string, stage: string, author: "user" | "agent", action: string, body: string, edits?: {field: string, before: string, after: string}[], consumed: boolean, createdAt: string}[]} [collabMessages]
  *
  * @typedef {object} RequirementEvent
  * @property {string} type
@@ -47,7 +52,7 @@
  * @typedef {Error & {code?: string}} UiError
  */
 
-/** @type {{requirements: Requirement[], selected: Requirement | null, events: RequirementEvent[], actions: RequirementActions, diagnostics: Diagnostic[], editing: boolean, editBaseRevision: number, followUps: Record<string, string[]>, nextItems: {requirementId: string, title: string, kind: string, reason: string, action: string}[], taskStates: string[], taskUpdating: boolean, criteria: {id: string, text: string}[], evidence: Requirement["evidence"], pendingFeedbackId: string, filters: {q: string, state: string, label: string, followUp: string, blocked: boolean}}} */
+/** @type {{requirements: Requirement[], selected: Requirement | null, events: RequirementEvent[], actions: RequirementActions, diagnostics: Diagnostic[], editing: boolean, editBaseRevision: number, followUps: Record<string, string[]>, nextItems: {requirementId: string, title: string, kind: string, reason: string, action: string}[], taskStates: string[], taskUpdating: boolean, criteria: {id: string, text: string}[], evidence: Requirement["evidence"], pendingFeedbackId: string, activeStage: "requirement" | "design" | "plan" | "tasks", activeStageReqId: string, filters: {q: string, state: string, label: string, followUp: string, blocked: boolean}}} */
 const state = {
   requirements: [],
   selected: null,
@@ -63,6 +68,8 @@ const state = {
   criteria: [],
   evidence: [],
   pendingFeedbackId: "",
+  activeStage: "requirement",
+  activeStageReqId: "",
   filters: { q: "", state: "", label: "", followUp: "", blocked: false },
 };
 
@@ -346,6 +353,7 @@ function renderDetail() {
     elements.editForm.hidden = true;
     elements.editError.hidden = true;
   }
+  renderCollabStudio();
   renderClarificationFields();
   renderLifecycleActions();
   renderTasks();
@@ -1167,6 +1175,134 @@ query("#toggle-static-bg", HTMLButtonElement).addEventListener("click", (event) 
   button.setAttribute("aria-pressed", String(active));
   button.textContent = active ? "动态背景" : "静态背景";
 });
+
+function renderCollabStudio() {
+  const requirement = state.selected;
+  if (!requirement) return;
+  if (state.activeStageReqId !== requirement.id) {
+    state.activeStageReqId = requirement.id;
+    const reqStage = requirement.stage;
+    state.activeStage = reqStage === "design" || reqStage === "plan" || reqStage === "tasks" ? reqStage : "requirement";
+  }
+  const status = requirement.agentStatus || { state: "idle", stage: "requirement", message: "", updatedAt: "" };
+  const banner = query("#agent-status-banner", HTMLElement);
+  banner.dataset.agentState = status.state;
+  const titleEl = query("#agent-status-title", HTMLElement);
+  const msgEl = query("#agent-status-message", HTMLElement);
+  titleEl.textContent = status.state === "waiting"
+    ? "Agent 正在等待你的反馈"
+    : status.state === "working"
+      ? "Agent 正在工作中…"
+      : "Agent 空闲";
+  msgEl.textContent = status.message || (status.state === "waiting" ? "编辑文档或写下回复，点击下方按钮唤醒 Agent。" : "随时可以编辑文档或留言。");
+
+  for (const tab of document.querySelectorAll("[data-stage-tab]")) {
+    const el = /** @type {HTMLButtonElement} */ (tab);
+    el.setAttribute("aria-selected", String(el.dataset.stageTab === state.activeStage));
+  }
+
+  const editorWrap = query("#collab-editor-wrap", HTMLElement);
+  const editor = query("#collab-doc-editor", HTMLTextAreaElement);
+  const docLabel = query("#collab-doc-label", HTMLElement);
+  if (state.activeStage === "tasks") {
+    editorWrap.hidden = true;
+  } else {
+    editorWrap.hidden = false;
+    docLabel.textContent = state.activeStage === "requirement"
+      ? "需求文档（可直接编辑 Markdown）"
+      : state.activeStage === "design"
+        ? "设计文档（可直接编辑 Markdown）"
+        : "实施计划（可直接编辑 Markdown）";
+    const docValue = state.activeStage === "requirement"
+      ? requirement.problem
+      : state.activeStage === "design"
+        ? (requirement.designDoc || "")
+        : (requirement.planDoc || "");
+    if (document.activeElement !== editor) {
+      editor.value = docValue;
+    }
+  }
+
+  const thread = query("#collab-thread", HTMLElement);
+  thread.replaceChildren();
+  const messages = (requirement.collabMessages || []).filter((item) => item.stage === state.activeStage);
+  if (messages.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "field-empty";
+    empty.textContent = "当前阶段还没有协作回复。";
+    thread.append(empty);
+  } else {
+    for (const msg of messages) {
+      const card = document.createElement("div");
+      card.className = "collab-message";
+      card.dataset.collabId = msg.id;
+      const head = document.createElement("div");
+      const author = document.createElement("strong");
+      author.textContent = msg.author === "user" ? "你" : "Agent";
+      const badge = document.createElement("span");
+      badge.className = "signal-badge";
+      badge.textContent = msg.action === "approve" ? "已批准" : msg.action === "feedback" ? "反馈" : msg.action;
+      head.append(author, badge);
+      const body = document.createElement("p");
+      body.textContent = msg.body || (msg.edits?.length ? "已直接编辑文档" : "已确认继续");
+      card.append(head, body);
+      thread.append(card);
+    }
+  }
+}
+
+for (const tab of document.querySelectorAll("[data-stage-tab]")) {
+  tab.addEventListener("click", (event) => {
+    const el = /** @type {HTMLButtonElement} */ (event.currentTarget);
+    const next = el.dataset.stageTab;
+    if (next === "requirement" || next === "design" || next === "plan" || next === "tasks") {
+      state.activeStage = next;
+      renderCollabStudio();
+    }
+  });
+}
+
+query("#collab-save-draft", HTMLButtonElement).addEventListener("click", async () => {
+  if (!state.selected || state.activeStage === "tasks") return;
+  const content = query("#collab-doc-editor", HTMLTextAreaElement).value;
+  try {
+    await request(`/api/requirements/${state.selected.id}/collab/doc`, {
+      method: "PUT",
+      body: JSON.stringify({ stage: state.activeStage, content, actor: "user", reason: "HTML 保存草稿" }),
+    });
+    await refresh(state.selected.id);
+    showToast("草稿已保存（尚未唤醒 Agent）");
+  } catch (error) {
+    showAppError(error);
+  }
+});
+
+/** @param {"feedback" | "approve"} action */
+async function submitCollab(action) {
+  if (!state.selected) return;
+  const replyInput = query("#collab-reply-input", HTMLTextAreaElement);
+  const editor = query("#collab-doc-editor", HTMLTextAreaElement);
+  try {
+    await request(`/api/requirements/${state.selected.id}/collab/reply`, {
+      method: "POST",
+      body: JSON.stringify({
+        stage: state.activeStage,
+        action,
+        body: replyInput.value,
+        ...(state.activeStage !== "tasks" ? { content: editor.value } : {}),
+        actor: "user",
+      }),
+    });
+    replyInput.value = "";
+    await refresh(state.selected.id);
+    showToast(action === "approve" ? "已批准并通知 Agent 进入下一阶段" : "反馈已发送给 Agent");
+  } catch (error) {
+    showAppError(error);
+  }
+}
+
+query("#collab-send-feedback", HTMLButtonElement).addEventListener("click", () => submitCollab("feedback"));
+query("#collab-approve-stage", HTMLButtonElement).addEventListener("click", () => submitCollab("approve"));
 
 for (const id of ["#new-requirement", "#empty-create"]) {
   query(id, HTMLElement).addEventListener("click", openCreateDialog);

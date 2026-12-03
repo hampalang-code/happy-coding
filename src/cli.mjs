@@ -1,4 +1,9 @@
 #!/usr/bin/env node
+import { spawn } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { RequirementStore } from "./store.mjs";
 import { startHttpServer } from "./server.mjs";
 import { diagnoseWorkspace } from "./diagnostics.mjs";
@@ -24,6 +29,97 @@ try {
     };
     process.once("SIGINT", close);
     process.once("SIGTERM", close);
+  } else if (command === "ensure-server") {
+    const cacheDir = join(process.cwd(), ".requirements", ".cache");
+    const serverFile = join(cacheDir, "server.json");
+    let existing = null;
+    try {
+      const saved = JSON.parse(await readFile(serverFile, "utf8"));
+      if (saved?.url) {
+        const res = await fetch(`${saved.url}/api/health`);
+        if (res.ok) existing = saved;
+      }
+    } catch { /* start a new server */ }
+    if (existing) {
+      console.log(JSON.stringify({ ...existing, started: false }));
+    } else {
+      const selfPath = fileURLToPath(import.meta.url);
+      const child = spawn(process.execPath, [selfPath, "serve", "--port", "0"], {
+        cwd: process.cwd(),
+        detached: true,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      /** @type {{url: string, pid: number}} */
+      const started = await new Promise((resolve, reject) => {
+        let out = "";
+        const timer = setTimeout(() => reject(new Error("Timed out starting workbench server")), 10_000);
+        child.stdout.on("data", (chunk) => {
+          out += String(chunk);
+          const nl = out.indexOf("\n");
+          if (nl !== -1) {
+            clearTimeout(timer);
+            try { resolve(JSON.parse(out.slice(0, nl))); } catch (err) { reject(err); }
+          }
+        });
+        child.once("error", (err) => { clearTimeout(timer); reject(err); });
+        child.once("exit", (code) => { clearTimeout(timer); reject(new Error(`Server exited early (${code})`)); });
+      });
+      child.stdout.destroy();
+      child.unref();
+      await mkdir(cacheDir, { recursive: true });
+      const info = { url: started.url, pid: started.pid, startedAt: new Date().toISOString() };
+      await writeFile(serverFile, JSON.stringify(info, null, 2), "utf8");
+      console.log(JSON.stringify({ ...info, started: true }));
+    }
+  } else if (command === "doc") {
+    const filePath = optionalOption(args, "--file");
+    const content = filePath ? await readFile(filePath, "utf8") : option(args, "--content");
+    const revArg = optionalOption(args, "--revision");
+    console.log(JSON.stringify(await store.saveStageDoc(args[0] || "", {
+      stage: /** @type {"requirement" | "design" | "plan"} */ (option(args, "--stage")),
+      content,
+      expectedRevision: revArg !== undefined ? Number(revArg) : undefined,
+      actor: optionalOption(args, "--actor") || "agent",
+      reason: optionalOption(args, "--reason"),
+    }), null, 2));
+  } else if (command === "status") {
+    console.log(JSON.stringify(await store.setAgentStatus(args[0] || "", {
+      state: /** @type {"idle" | "working" | "waiting"} */ (option(args, "--state")),
+      stage: optionalOption(args, "--stage"),
+      message: optionalOption(args, "--message"),
+    }), null, 2));
+  } else if (command === "poll") {
+    console.log(JSON.stringify(await store.consumeCollabMessages(args[0] || ""), null, 2));
+  } else if (command === "wait") {
+    const id = args[0] || "";
+    const timeoutMs = Number(optionalOption(args, "--timeout") || 1_800_000);
+    await store.setAgentStatus(id, {
+      state: "waiting",
+      stage: optionalOption(args, "--stage"),
+      message: optionalOption(args, "--message") || "等待你在 HTML 工作台审阅、编辑或回复",
+    });
+    const deadline = Date.now() + timeoutMs;
+    /** @type {{requirement: import("./store.mjs").Requirement, messages: import("./store.mjs").Requirement["collabMessages"]} | null} */
+    let received = null;
+    while (Date.now() < deadline) {
+      const result = await store.consumeCollabMessages(id);
+      if (result.messages.length > 0) {
+        received = result;
+        break;
+      }
+      await delay(250);
+    }
+    if (!received) {
+      await store.setAgentStatus(id, { state: "idle", message: "等待超时" });
+      throw new Error("WAIT_TIMEOUT: No user feedback received before timeout");
+    }
+    const latest = received.messages[received.messages.length - 1];
+    const updated = await store.setAgentStatus(id, {
+      state: "working",
+      stage: received.requirement.stage,
+      message: latest.action === "approve" ? `已收到批准，正在推进 ${received.requirement.stage}` : "已收到反馈，正在修订",
+    });
+    console.log(JSON.stringify({ requirement: updated, messages: received.messages, latest }, null, 2));
   } else if (command === "show") {
     console.log(JSON.stringify(await store.get(args[0] || ""), null, 2));
   } else if (command === "list") {
@@ -202,7 +298,7 @@ try {
   } else {
     console.log("Commands: create --title <title> --problem <problem> | list [--all] | show <id> | update <id> [fields] --revision <number> | materialize <id> --revision <number> --assignee <agent> | task add <id> --title <title> --revision <number> [--assignee <agent>] | task update <id> <taskId> [--state <state>] [--assignee <agent>] --revision <number> | block <id> --blocked <boolean> --revision <number> [--reason <reason>] | verify <id> --status <status> --reason <reason> --revision <number> | test run <id> --command <command> [--arg <arg>] [--criteria <criterion>] --revision <number> [--timeout <ms>] | evidence git <id> [--sha <sha>] [--task <taskId>] --revision <number> | evidence manual <id> --note <note> --result <result> --revision <number> | evidence summary <id> --goal <goal> [--action <action>] [--result <result>] [--open <item>] [--confirm] --revision <number> | evidence pr <id> --pr <number> [--criteria <criterion>] [--task <taskId>] --revision <number> | feedback add <id> --body <text> [--suggest discussion|defect|new-scope] --revision <number> | feedback confirm <id> <feedbackId> --classification discussion|defect|new-scope [--target review|clarified|planned] [--title <title>] [--reason <reason>] --revision <number> --actor user --confirm | transition <id> <state> --revision <number> [--actor <actor>] [--confirm] [--reason <reason>] | accept <id> --revision <number> --actor user [--reason <reason>] | archive <id> --revision <number> --actor user [--reason <reason>] | github-list | import <number> | publish <id> [--preview | --revision <number> --actor user --confirm [--overwrite-drift]] | sync <id> [--preview | --revision <number> --actor user --confirm [--overwrite-drift]] | sync-comments <id> | doctor | reindex | serve [--port <port>]");
   }
-  if (["create", "update", "transition", "archive", "materialize", "task", "block", "accept", "import", "publish", "sync", "sync-comments", "verify", "evidence", "test", "feedback"].includes(command)) {
+  if (["create", "update", "transition", "archive", "materialize", "task", "block", "accept", "import", "publish", "sync", "sync-comments", "verify", "evidence", "test", "feedback", "doc"].includes(command)) {
     await new RequirementIndex(process.cwd()).invalidate();
   }
 } catch (error) {

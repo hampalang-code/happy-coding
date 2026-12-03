@@ -52,6 +52,22 @@ body.left-collapsed.right-collapsed .workbench { grid-template-columns: minmax(0
   .ambient-field { background: var(--bg); animation: none !important; }
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }
+
+.collab-studio { margin: 18px 0 24px; padding: 16px; border: 1px solid var(--border); border-radius: 16px; background: rgba(24, 28, 42, 0.72); display: flex; flex-direction: column; gap: 14px; }
+.agent-status-banner { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--border); background: rgba(16, 17, 21, 0.65); flex-wrap: wrap; }
+.agent-status-banner[data-agent-state="waiting"] { border-color: var(--success); background: rgba(7, 202, 107, 0.12); }
+.agent-status-banner[data-agent-state="working"] { border-color: var(--accent); background: rgba(24, 86, 255, 0.14); }
+.agent-pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: 0 0 auto; }
+.agent-status-banner[data-agent-state="waiting"] .agent-pulse { background: var(--success); box-shadow: 0 0 14px var(--success); }
+.agent-status-banner[data-agent-state="working"] .agent-pulse { background: var(--accent); box-shadow: 0 0 14px var(--accent); }
+.stage-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.stage-tab { flex: 1 1 110px; min-height: 44px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--muted); cursor: pointer; font-weight: 600; }
+.stage-tab[aria-selected="true"] { border-color: var(--accent); background: var(--accent-wash); color: var(--fg); }
+.collab-editor-wrap, .collab-composer { display: flex; flex-direction: column; gap: 6px; }
+.collab-editor-wrap textarea, .collab-composer textarea { width: 100%; padding: 12px; border-radius: 10px; border: 1px solid var(--border); background: rgba(16, 17, 21, 0.8); color: var(--fg); font-family: var(--font-mono); font-size: 13px; resize: vertical; }
+.collab-thread { display: flex; flex-direction: column; gap: 8px; max-height: 220px; overflow-y: auto; }
+.collab-message { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: rgba(16, 17, 21, 0.55); }
+.collab-message strong { margin-right: 8px; }
 body.app-saved .ambient-field { animation: saved-flash 300ms cubic-bezier(0.2, 0, 0, 1); }
 @keyframes saved-flash { 50% { filter: brightness(1.35); } }
 

@@ -34,6 +34,10 @@ const feedbackConfirmRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SO
 const githubPreviewRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/github/preview$`);
 const githubPublishRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/github/publish$`);
 const githubCommentsSyncRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/github/comments/sync$`);
+const collabDocRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/collab/doc$`);
+const collabStatusRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/collab/status$`);
+const collabReplyRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/collab/reply$`);
+const collabConsumeRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/collab/consume$`);
 
 /** @type {Record<string, [string, string]>} */
 const publicFiles = {
@@ -299,6 +303,31 @@ export async function startHttpServer(options = {}) {
       if (request.method === "POST" && githubCommentsSyncMatch) {
         const result = await github.syncComments(githubCommentsSyncMatch[1]);
         if (result.imported.length > 0) await index.invalidate();
+        return send(response, 200, result);
+      }
+      const collabDocMatch = url.pathname.match(collabDocRoute);
+      if (request.method === "PUT" && collabDocMatch) {
+        const input = await readJson(request);
+        const requirement = await store.saveStageDoc(collabDocMatch[1], input);
+        await index.invalidate();
+        return send(response, 200, { requirement });
+      }
+      const collabStatusMatch = url.pathname.match(collabStatusRoute);
+      if (request.method === "POST" && collabStatusMatch) {
+        const input = await readJson(request);
+        const requirement = await store.setAgentStatus(collabStatusMatch[1], input);
+        return send(response, 200, { requirement });
+      }
+      const collabReplyMatch = url.pathname.match(collabReplyRoute);
+      if (request.method === "POST" && collabReplyMatch) {
+        const input = await readJson(request);
+        const result = await store.submitCollabReply(collabReplyMatch[1], input);
+        await index.invalidate();
+        return send(response, 201, result);
+      }
+      const collabConsumeMatch = url.pathname.match(collabConsumeRoute);
+      if (request.method === "POST" && collabConsumeMatch) {
+        const result = await store.consumeCollabMessages(collabConsumeMatch[1]);
         return send(response, 200, result);
       }
       return send(response, 404, { error: { code: "NOT_FOUND", message: "Route not found" } });

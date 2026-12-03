@@ -36,6 +36,11 @@ import { criterionIds, currentCriteriaHash, doneBlockers, verificationEvidenceId
  * @property {string} reopenedReason
  * @property {{id: string, relation: "spawned-from" | "follow-up" | "related", feedbackId?: string}[]} relatedRequirements
  * @property {{id: string, body: string, source: "local" | "github", author: string, classification: "unclassified" | "discussion" | "defect" | "new-scope", suggestedClassification?: "discussion" | "defect" | "new-scope", confirmedBy?: string, confirmedAt?: string, reason?: string, relatedRequirementId?: string, remoteCommentId?: string, remoteUrl?: string, remoteCreatedAt?: string, syncedAt?: string, untrusted?: boolean, createdAt: string}[]} feedback
+ * @property {"requirement" | "design" | "plan" | "tasks" | "done"} stage
+ * @property {string} designDoc
+ * @property {string} planDoc
+ * @property {{state: "idle" | "working" | "waiting", stage: string, message: string, updatedAt: string}} agentStatus
+ * @property {{id: string, stage: string, author: "user" | "agent", action: "comment" | "feedback" | "approve" | "update", body: string, edits?: {field: string, before: string, after: string}[], consumed: boolean, createdAt: string}[]} collabMessages
  * @property {string} [sourceHash]
  * @property {boolean} [externalModified]
  */
@@ -129,6 +134,11 @@ export class RequirementStore {
         reopenedReason: "",
         relatedRequirements: [],
         feedback: [],
+        stage: "requirement",
+        designDoc: "",
+        planDoc: "",
+        agentStatus: { state: "idle", stage: "requirement", message: "", updatedAt: "" },
+        collabMessages: [],
       };
       const event = {
         eventId: randomUUID(),
@@ -181,6 +191,11 @@ export class RequirementStore {
         reopenedReason: "",
         relatedRequirements: [],
         feedback: [],
+        stage: "requirement",
+        designDoc: "",
+        planDoc: "",
+        agentStatus: { state: "idle", stage: "requirement", message: "", updatedAt: "" },
+        collabMessages: [],
       };
       const event = {
         eventId: randomUUID(),
@@ -469,6 +484,186 @@ export class RequirementStore {
 
   /**
    * @param {string} id
+   * @param {{stage: "requirement" | "design" | "plan", content: string, expectedRevision?: number, actor?: string, reason?: string}} input
+   */
+  async saveStageDoc(id, input) {
+    if (!["requirement", "design", "plan"].includes(input.stage)) {
+      throw new DomainError("VALIDATION_ERROR", "stage must be requirement, design, or plan", 400);
+    }
+    if (typeof input.content !== "string") {
+      throw new DomainError("VALIDATION_ERROR", "content must be a string", 400);
+    }
+    await this.init();
+    return this.withLock(async () => {
+      const current = await this.get(id);
+      const previousSource = await readFile(this.requirementPath(id), "utf8");
+      if (input.expectedRevision !== undefined && input.expectedRevision !== current.revision) {
+        throw new DomainError("REVISION_CONFLICT", "Requirement has changed since it was read", 409, { requirement: current });
+      }
+      const now = new Date().toISOString();
+      const patch = input.stage === "requirement"
+        ? { problem: requiredText(input.content, "content") }
+        : input.stage === "design"
+          ? { designDoc: input.content }
+          : { planDoc: input.content };
+      const updated = { ...current, ...patch, revision: current.revision + 1, updatedAt: now };
+      const event = {
+        eventId: randomUUID(),
+        type: "collab.doc-updated",
+        requirementId: id,
+        revision: updated.revision,
+        actor: input.actor || "agent",
+        reason: input.reason || "",
+        at: now,
+        data: { stage: input.stage },
+      };
+      await this.commit(updated, event, previousSource);
+      return updated;
+    });
+  }
+
+  /**
+   * @param {string} id
+   * @param {{state: "idle" | "working" | "waiting", stage?: string, message?: string}} input
+   */
+  async setAgentStatus(id, input) {
+    if (!["idle", "working", "waiting"].includes(input.state)) {
+      throw new DomainError("VALIDATION_ERROR", "agentStatus.state must be idle, working, or waiting", 400);
+    }
+    await this.init();
+    return this.withLock(async () => {
+      const current = await this.get(id);
+      const previousSource = await readFile(this.requirementPath(id), "utf8");
+      const now = new Date().toISOString();
+      const agentStatus = {
+        state: input.state,
+        stage: input.stage || current.stage || "requirement",
+        message: typeof input.message === "string" ? input.message : "",
+        updatedAt: now,
+      };
+      const updated = { ...current, agentStatus, updatedAt: now };
+      const event = {
+        eventId: randomUUID(),
+        type: "collab.agent-status",
+        requirementId: id,
+        revision: updated.revision,
+        actor: "agent",
+        at: now,
+        data: agentStatus,
+      };
+      await this.commit(updated, event, previousSource);
+      return updated;
+    });
+  }
+
+  /**
+   * @param {string} id
+   * @param {{stage: "requirement" | "design" | "plan" | "tasks", action: "feedback" | "approve" | "comment", body?: string, content?: string, actor?: "user" | "agent"}} input
+   */
+  async submitCollabReply(id, input) {
+    if (!["requirement", "design", "plan", "tasks"].includes(input.stage)) {
+      throw new DomainError("VALIDATION_ERROR", "Invalid collaboration stage", 400);
+    }
+    if (!["feedback", "approve", "comment"].includes(input.action)) {
+      throw new DomainError("VALIDATION_ERROR", "Invalid collaboration action", 400);
+    }
+    await this.init();
+    return this.withLock(async () => {
+      const current = await this.get(id);
+      const previousSource = await readFile(this.requirementPath(id), "utf8");
+      const now = new Date().toISOString();
+      /** @type {{field: string, before: string, after: string}[]} */
+      const edits = [];
+      let nextProblem = current.problem;
+      let nextDesign = current.designDoc;
+      let nextPlan = current.planDoc;
+      if (typeof input.content === "string") {
+        if (input.stage === "requirement" && input.content.trim() && input.content.trim() !== current.problem.trim()) {
+          edits.push({ field: "problem", before: current.problem, after: input.content.trim() });
+          nextProblem = input.content.trim();
+        } else if (input.stage === "design" && input.content !== current.designDoc) {
+          edits.push({ field: "designDoc", before: current.designDoc, after: input.content });
+          nextDesign = input.content;
+        } else if (input.stage === "plan" && input.content !== current.planDoc) {
+          edits.push({ field: "planDoc", before: current.planDoc, after: input.content });
+          nextPlan = input.content;
+        }
+      }
+      const nextStageMap = /** @type {const} */ ({
+        requirement: "design",
+        design: "plan",
+        plan: "tasks",
+        tasks: "done",
+      });
+      const nextStage = input.action === "approve" ? nextStageMap[input.stage] : current.stage;
+      const msgNumber = current.collabMessages.length + 1;
+      /** @type {Requirement["collabMessages"][number]} */
+      const message = {
+        id: `CM-${String(msgNumber).padStart(3, "0")}`,
+        stage: input.stage,
+        author: input.actor || "user",
+        action: input.action,
+        body: typeof input.body === "string" ? input.body.trim() : "",
+        ...(edits.length ? { edits } : {}),
+        consumed: (input.actor || "user") === "agent",
+        createdAt: now,
+      };
+      const updated = {
+        ...current,
+        problem: nextProblem,
+        designDoc: nextDesign,
+        planDoc: nextPlan,
+        stage: nextStage,
+        collabMessages: [...current.collabMessages, message],
+        revision: current.revision + 1,
+        updatedAt: now,
+      };
+      const event = {
+        eventId: randomUUID(),
+        type: "collab.submitted",
+        requirementId: id,
+        revision: updated.revision,
+        actor: message.author,
+        reason: message.body,
+        at: now,
+        data: { messageId: message.id, stage: message.stage, action: message.action, nextStage, editCount: edits.length },
+      };
+      await this.commit(updated, event, previousSource);
+      return { requirement: updated, message };
+    });
+  }
+
+  /** @param {string} id */
+  async consumeCollabMessages(id) {
+    await this.init();
+    return this.withLock(async () => {
+      const current = await this.get(id);
+      const pending = current.collabMessages.filter((item) => !item.consumed && item.author === "user");
+      if (pending.length === 0) return { requirement: current, messages: [] };
+      const previousSource = await readFile(this.requirementPath(id), "utf8");
+      const now = new Date().toISOString();
+      const consumedIds = new Set(pending.map((item) => item.id));
+      const updated = {
+        ...current,
+        collabMessages: current.collabMessages.map((item) => consumedIds.has(item.id) ? { ...item, consumed: true } : item),
+        updatedAt: now,
+      };
+      const event = {
+        eventId: randomUUID(),
+        type: "collab.consumed",
+        requirementId: id,
+        revision: updated.revision,
+        actor: "agent",
+        at: now,
+        data: { messageIds: [...consumedIds] },
+      };
+      await this.commit(updated, event, previousSource);
+      return { requirement: updated, messages: pending };
+    });
+  }
+
+  /**
+   * @param {string} id
    * @param {NonNullable<Requirement["remote"]>} remote
    * @param {{expectedRevision: number, actor?: string, reason?: string, eventType?: "requirement.published" | "requirement.synced"}} input
    */
@@ -720,6 +915,11 @@ export class RequirementStore {
         reopenedReason: "",
         relatedRequirements: [{ id, relation: "spawned-from", feedbackId }],
         feedback: [],
+        stage: "requirement",
+        designDoc: "",
+        planDoc: "",
+        agentStatus: { state: "idle", stage: "requirement", message: "", updatedAt: "" },
+        collabMessages: [],
       };
       const createEvent = {
         eventId: randomUUID(),
@@ -1120,6 +1320,11 @@ function serializeRequirement(requirement) {
     `reopenedReason: ${JSON.stringify(requirement.reopenedReason)}`,
     `relatedRequirements: ${JSON.stringify(requirement.relatedRequirements)}`,
     `feedback: ${JSON.stringify(requirement.feedback)}`,
+    `stage: ${requirement.stage}`,
+    `designDoc: ${JSON.stringify(requirement.designDoc)}`,
+    `planDoc: ${JSON.stringify(requirement.planDoc)}`,
+    `agentStatus: ${JSON.stringify(requirement.agentStatus)}`,
+    `collabMessages: ${JSON.stringify(requirement.collabMessages)}`,
     `remote: ${JSON.stringify(requirement.remote)}`,
     `revision: ${requirement.revision}`,
     `createdAt: ${JSON.stringify(requirement.createdAt)}`,
@@ -1194,6 +1399,13 @@ export function parseRequirement(source, expectedId) {
     const reopenedReason = fields.reopenedReason === undefined ? "" : JSON.parse(fields.reopenedReason);
     const relatedRequirements = fields.relatedRequirements === undefined ? [] : JSON.parse(fields.relatedRequirements);
     const feedback = fields.feedback === undefined ? [] : JSON.parse(fields.feedback);
+    const stage = /** @type {"requirement" | "design" | "plan" | "tasks" | "done"} */ (fields.stage === undefined ? "requirement" : fields.stage);
+    const designDoc = fields.designDoc === undefined ? "" : JSON.parse(fields.designDoc);
+    const planDoc = fields.planDoc === undefined ? "" : JSON.parse(fields.planDoc);
+    const agentStatus = fields.agentStatus === undefined
+      ? { state: /** @type {const} */ ("idle"), stage: "requirement", message: "", updatedAt: "" }
+      : JSON.parse(fields.agentStatus);
+    const collabMessages = fields.collabMessages === undefined ? [] : JSON.parse(fields.collabMessages);
     const remote = fields.remote === undefined ? null : parseRemote(JSON.parse(fields.remote));
     if (
       id !== expectedId ||
@@ -1205,7 +1417,11 @@ export function parseRequirement(source, expectedId) {
       typeof reopened !== "boolean" ||
       typeof reopenedReason !== "string" ||
       !Array.isArray(relatedRequirements) ||
-      !Array.isArray(feedback)
+      !Array.isArray(feedback) ||
+      !["requirement", "design", "plan", "tasks", "done"].includes(stage) ||
+      typeof designDoc !== "string" ||
+      typeof planDoc !== "string" ||
+      !Array.isArray(collabMessages)
     ) {
       throw new Error("Invalid requirement fields");
     }
@@ -1229,6 +1445,11 @@ export function parseRequirement(source, expectedId) {
       reopenedReason,
       relatedRequirements,
       feedback,
+      stage,
+      designDoc,
+      planDoc,
+      agentStatus,
+      collabMessages,
       revision,
       createdAt: requiredText(createdAt, "createdAt"),
       updatedAt: requiredText(updatedAt, "updatedAt"),

@@ -5,9 +5,32 @@ description: Capture, clarify, plan, approve, inspect, and archive local-first r
 
 # Vibe Requirements
 
-Use the `vibe-requirements` CLI as the only write path (falls back to `vibe-requirements` when running inside the tool repository itself). Do not edit requirement Markdown or JSONL files directly.
+Use the `vibe-requirements` CLI as the only write path (falls back to `node src/cli.mjs` when running inside the tool repository itself). Do not edit requirement Markdown or JSONL files directly.
 
 All commands operate on the **current working directory** (`process.cwd()`), storing `.requirements/` inside the user's active project.
+
+## Core Agent ↔ HTML Live Collaboration Loop (Default Workflow)
+
+When the user asks to build or plan a feature with `vibe-requirements`, run this zero-friction 4-stage loop (**Requirement → Design → Plan → Tasks**):
+
+1. **Ensure the HTML workbench is running and share the URL**:
+   ```sh
+   vibe-requirements ensure-server
+   ```
+   Tell the user the returned `url` so they can open the HTML workbench.
+2. **Draft Stage 1 (Requirement)** and wait for the user's edits/reply in HTML:
+   ```sh
+   vibe-requirements create --title "..." --problem "..."
+   vibe-requirements wait REQ-0001 --stage requirement --message "已写好初版需求，请在 HTML 中审阅、编辑或回复"
+   ```
+   `wait` blocks until the user clicks **发送反馈（修改当前阶段）** or **批准并继续下一阶段** in HTML, returning their `edits` diff and `body` reply.
+3. **Respond to feedback or advance to Design → Plan → Tasks**:
+   - If `latest.action === "feedback"`: revise the current stage doc (`vibe-requirements doc REQ-0001 --stage <stage> --content "..."`) and call `vibe-requirements wait` again.
+   - If `latest.action === "approve"`: write the next stage (`design` → `plan` → `tasks`) and call `vibe-requirements wait` for the user to review.
+4. **Execute Tasks smoothly with mid-flight feedback checks**:
+   - Update task states as you work (`task add` / `task update`), so HTML refreshes live via SSE.
+   - After each task, call `vibe-requirements poll REQ-0001` to check if the user left new HTML feedback while you were working; incorporate it immediately.
+   - When all tasks finish, call `vibe-requirements wait REQ-0001 --stage tasks --message "全部任务已完成，请在 HTML 中验收"` for final sign-off.
 
 ## Capture a requirement
 
