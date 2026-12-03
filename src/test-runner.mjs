@@ -32,7 +32,7 @@ export async function runTestCommand(cwd, requirement, input) {
     command: input.command,
     args,
     exitCode: execution.exitCode,
-    result: execution.timeout || execution.partial ? "error" : execution.exitCode === 0 ? "pass" : "fail",
+    result: execution.timeout || execution.partial || execution.error ? "error" : execution.exitCode === 0 ? "pass" : "fail",
     startedAt,
     finishedAt,
     logPath: `.requirements/.cache/test-logs/${requirement.id}/${logName}`,

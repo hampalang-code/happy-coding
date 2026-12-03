@@ -43,7 +43,7 @@
  * @typedef {Error & {code?: string}} UiError
  */
 
-/** @type {{requirements: Requirement[], selected: Requirement | null, events: RequirementEvent[], actions: RequirementActions, diagnostics: Diagnostic[], editing: boolean, editBaseRevision: number, followUps: Record<string, string[]>, nextItems: {requirementId: string, title: string, kind: string, reason: string, action: string}[], taskStates: string[], taskUpdating: boolean, evidence: Requirement["evidence"], filters: {q: string, state: string, label: string, followUp: string, blocked: boolean}}} */
+/** @type {{requirements: Requirement[], selected: Requirement | null, events: RequirementEvent[], actions: RequirementActions, diagnostics: Diagnostic[], editing: boolean, editBaseRevision: number, followUps: Record<string, string[]>, nextItems: {requirementId: string, title: string, kind: string, reason: string, action: string}[], taskStates: string[], taskUpdating: boolean, criteria: {id: string, text: string}[], evidence: Requirement["evidence"], filters: {q: string, state: string, label: string, followUp: string, blocked: boolean}}} */
 const state = {
   requirements: [],
   selected: null,
@@ -56,6 +56,7 @@ const state = {
   nextItems: [],
   taskStates: [],
   taskUpdating: false,
+  criteria: [],
   evidence: [],
   filters: { q: "", state: "", label: "", followUp: "", blocked: false },
 };
@@ -217,13 +218,14 @@ async function selectRequirement(id) {
     return;
   }
   try {
-    const [{ requirement, actions }, { events }] = await Promise.all([
+    const [{ requirement, actions, criteria }, { events }] = await Promise.all([
       request(`/api/requirements/${id}`),
       request(`/api/requirements/${id}/events`),
     ]);
     state.selected = requirement;
     state.events = events;
     state.actions = actions;
+    state.criteria = criteria;
     state.evidence = requirement.evidence;
     renderQueue();
     renderDetail();
@@ -763,8 +765,8 @@ function fillTaskOptions(select) {
 function fillCriteria(container) {
   container.replaceChildren();
   if (!state.selected) return;
-  for (const [index, criterion] of state.selected.acceptanceCriteria.entries()) {
-    const id = `AC-${String(index + 1).padStart(3, "0")}`;
+  for (const criterion of state.criteria) {
+    const id = criterion.id;
     const label = document.createElement("label");
     label.className = "criteria-option";
     const input = document.createElement("input");
@@ -772,7 +774,7 @@ function fillCriteria(container) {
     input.checked = true;
     input.dataset.criterion = id;
     const text = document.createElement("span");
-    text.textContent = `${id} · ${criterion}`;
+    text.textContent = `${id} · ${criterion.text}`;
     label.append(input, text);
     container.append(label);
   }

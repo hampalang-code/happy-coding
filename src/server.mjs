@@ -11,6 +11,7 @@ import { GithubImporter } from "./github.mjs";
 import { followUpSignals, nextRequirements } from "./follow-up.mjs";
 import { TASK_STATES } from "./task-rules.mjs";
 import { redactText } from "./redact.mjs";
+import { criterionIds } from "./verification-rules.mjs";
 
 const requirementRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})$`);
 const eventsRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/events$`);
@@ -160,7 +161,11 @@ export async function startHttpServer(options = {}) {
       const match = url.pathname.match(requirementRoute);
       if (request.method === "GET" && match) {
         const requirement = await store.get(match[1]);
-        return send(response, 200, { requirement, actions: availableActions(requirement) });
+        return send(response, 200, {
+          requirement,
+          actions: availableActions(requirement),
+          criteria: criterionIds(requirement).map((id, index) => ({ id, text: requirement.acceptanceCriteria[index] })),
+        });
       }
       if (request.method === "PATCH" && match) {
         const input = await readJson(request);

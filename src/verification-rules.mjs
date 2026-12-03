@@ -1,8 +1,13 @@
 import { createHash } from "node:crypto";
 
+/** @param {number} index */
+export function criterionId(index) {
+  return `AC-${String(index + 1).padStart(3, "0")}`;
+}
+
 /** @param {import("./store.mjs").Requirement} requirement */
 export function criterionIds(requirement) {
-  return requirement.acceptanceCriteria.map((_, index) => `AC-${String(index + 1).padStart(3, "0")}`);
+  return requirement.acceptanceCriteria.map((_, index) => criterionId(index));
 }
 
 /** @param {import("./store.mjs").Requirement} requirement */
@@ -13,6 +18,9 @@ export function currentCriteriaHash(requirement) {
 /** @param {import("./store.mjs").Requirement} requirement */
 export function doneBlockers(requirement) {
   const blockers = [];
+  if (criterionIds(requirement).length === 0) {
+    return [{ code: "MISSING_ACCEPTANCE_EVIDENCE", message: "At least one acceptance criterion is required before done", status: 422, details: { criteria: [] } }];
+  }
   if (requirement.tasks.some((task) => task.state !== "done")) {
     blockers.push({ code: "TASKS_INCOMPLETE", message: "All tasks must be done before done", status: 422, details: { taskIds: requirement.tasks.filter((task) => task.state !== "done").map((task) => task.id) } });
   }

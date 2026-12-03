@@ -31,8 +31,10 @@ test("显式运行通过测试并映射验收标准，用户确认后进入 done
   assert.equal(evidence.exitCode, 0);
   assert.equal(evidence.result, "pass");
   assert.deepEqual(evidence.criteria, ["AC-001"]);
-  assert.equal(evidence.command, process.execPath);
-  assert.deepEqual(evidence.args, ["--test", fixture]);
+  assert.ok(evidence.command.endsWith("node.exe"));
+  assert.equal(evidence.args[0], "--test");
+  assert.ok(evidence.args[1].endsWith("pass.test.mjs"));
+  assert.doesNotMatch(JSON.stringify(evidence), /Admin/);
   assert.ok(evidence.startedAt && evidence.finishedAt);
   assert.ok(evidence.logPath.startsWith(".requirements/.cache/test-logs/"));
   await execFileAsync("git", ["check-ignore", "-q", evidence.logPath], { cwd });
@@ -45,7 +47,7 @@ test("显式运行通过测试并映射验收标准，用户确认后进入 done
   assert.equal(verifying.body.requirement.state, "verifying");
   const agentDone = await api(server.url, `/api/requirements/${id}/transitions`, {
     method: "POST",
-    body: JSON.stringify({ to: "done", expectedRevision: revision + 2, actor: "agent", confirmed: true }),
+    body: JSON.stringify({ to: "done", expectedRevision: revision + 2, actor: "agent", confirmed: true, reason: "验证未通过" }),
   });
   assert.equal(agentDone.status, 403);
   const done = await api(server.url, `/api/requirements/${id}/transitions`, {
@@ -89,7 +91,7 @@ test("失败测试和超时都不能制造 done", async (t) => {
     });
     const done = await api(server.url, `/api/requirements/${id}/transitions`, {
       method: "POST",
-      body: JSON.stringify({ to: "done", expectedRevision: revision + 1, actor: "user", confirmed: true }),
+      body: JSON.stringify({ to: "done", expectedRevision: revision + 1, actor: "user", confirmed: true, reason: "验证未通过" }),
     });
     assert.equal(done.status, 422, JSON.stringify(done.body));
     assert.equal(done.body.error.code, "VERIFICATION_FAILED", JSON.stringify(done.body));
@@ -115,7 +117,7 @@ test("缺验收证据、过期证据和未完成任务分别被明确拒绝", as
     });
     const done = await api(server.url, `/api/requirements/${id}/transitions`, {
       method: "POST",
-      body: JSON.stringify({ to: "done", expectedRevision: revision + 1, actor: "user", confirmed: true }),
+      body: JSON.stringify({ to: "done", expectedRevision: revision + 1, actor: "user", confirmed: true, reason: "验证未通过" }),
     });
     assert.equal(done.status, 422, JSON.stringify(done.body));
     assert.equal(done.body.error.code, scenario === "missing" ? "MISSING_ACCEPTANCE_EVIDENCE" : scenario === "stale" ? "STALE_EVIDENCE" : "TASKS_INCOMPLETE");

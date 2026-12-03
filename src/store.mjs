@@ -321,7 +321,13 @@ export class RequirementStore {
    * @param {{command: string, args?: string[], criteria: string[], timeoutMs?: number, expectedRevision: number, actor?: string, taskId?: string}} input
    */
   async addTestEvidence(id, input) {
-    const evidence = await runTestCommand(this.cwd, await this.get(id), input);
+    const raw = await runTestCommand(this.cwd, await this.get(id), input);
+    const evidence = {
+      ...raw,
+      command: redactText(String(raw.command)),
+      args: redactList(Array.isArray(raw.args) ? raw.args.map((arg) => String(arg)) : []),
+      error: raw.error ? redactText(String(raw.error)) : raw.error,
+    };
     return this.addEvidence(id, evidence, input.expectedRevision, input.actor || "agent", input.taskId);
   }
 

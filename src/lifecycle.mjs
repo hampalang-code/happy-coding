@@ -115,6 +115,9 @@ export function validateTransition(requirement, input) {
     if (input.actor !== "user" || input.confirmed !== true) {
       return { code: "APPROVAL_REQUIRED", message: "done requires explicit user confirmation", status: 403 };
     }
+    if (!input.reason?.trim()) {
+      return { code: "REASON_REQUIRED", message: "A reason is required when confirming done", status: 400 };
+    }
     const blockers = doneBlockers(requirement);
     if (blockers.length) return blockers[0];
   }
