@@ -1,5 +1,6 @@
-export const REQUIREMENT_STATES = [
-  "inbox",
+import { doneBlockers } from "./verification-rules.mjs";
+
+export const REQUIREMENT_STATES = [  "inbox",
   "triaged",
   "clarified",
   "planned",
@@ -20,6 +21,8 @@ const forward = {
   ready: "assigned",
   assigned: "in-progress",
   "in-progress": "review",
+  review: "verifying",
+  verifying: "done",
 };
 
 /** @type {Record<string, string>} */
@@ -31,6 +34,7 @@ const backward = {
   assigned: "ready",
   "in-progress": "assigned",
   review: "in-progress",
+  verifying: "review",
 };
 
 /** @param {string} state */
@@ -54,6 +58,7 @@ function meetsTransitionPrerequisites(requirement, to) {
   if (to === "assigned") return requirement.tasks.length > 0 && requirement.tasks.every((task) => task.assignee.trim().length > 0);
   if (to === "in-progress") return requirement.tasks.some((task) => task.state === "doing");
   if (to === "review") return requirement.evidence.length > 0 && requirement.tasks.every((task) => task.state !== "doing");
+  if (to === "done") return doneBlockers(requirement).length === 0;
   return true;
 }
 
@@ -64,7 +69,7 @@ export function availableActions(requirement) {
     transitions.push({
       to: forward[requirement.state],
       kind: "forward",
-      requiresConfirmation: forward[requirement.state] === "ready",
+      requiresConfirmation: ["ready", "done"].includes(forward[requirement.state]),
       requiresReason: false,
       missingFields: forward[requirement.state] === "ready" ? missingReadyFields(requirement) : [],
     });
@@ -105,6 +110,13 @@ export function validateTransition(requirement, input) {
     return requirement.evidence.length === 0
       ? { code: "EVIDENCE_REQUIRED", message: "At least one piece of evidence is required before review", status: 422 }
       : { code: "TASKS_STILL_DOING", message: "All doing tasks must stop before review", status: 409 };
+  }
+  if (input.to === "done") {
+    if (input.actor !== "user" || input.confirmed !== true) {
+      return { code: "APPROVAL_REQUIRED", message: "done requires explicit user confirmation", status: 403 };
+    }
+    const blockers = doneBlockers(requirement);
+    if (blockers.length) return blockers[0];
   }
   return null;
 }

@@ -2,7 +2,7 @@
 
 一个本地优先的需求管理骨架：Node.js 公开 API、CLI、Agent Skill 和 HTML 三栏工作台共享同一份 Markdown/YAML 事实源与 JSONL 事件历史。
 
-当前实现对应 GitHub Issues #2、#3、#4、#5、#8 和 #9：除本地需求、外部同步诊断和 GitHub 导入外，还支持任务四态与 Agent 分配、`ready → assigned → in-progress`、独立 `blocked`、确定性 `next`、标签/状态/阻塞/跟进/文本筛选，以及 Git 提交、人工验证和脱敏 Agent 自述摘要组成的交付证据链与 `review`。后续验证完成门、反馈分类和 GitHub 发布同步由后续工单交付。
+当前实现对应 GitHub Issues #2、#3、#4、#5、#6、#8 和 #9：支持本地需求、任务执行、外部同步诊断、GitHub 导入、交付证据链，以及显式本地测试、验收标准映射、`verifying` 和 `done` 人工门。后续反馈分类和 GitHub 发布同步由后续工单交付。
 
 ## 运行
 
@@ -76,6 +76,18 @@ node src/cli.mjs evidence summary REQ-0001 --goal "验证发布路径" --action 
 ```
 
 Agent 摘要写入前必须先预览脱敏结果；CLI 不带 `--confirm` 时只返回预览，不写入事实源。
+
+## 验证与完成
+
+本地测试只在显式操作时执行，使用可执行文件与参数数组，不经过 shell。证据保存命令、退出码、起止时间、结果、验收标准和被忽略的日志位置。非零退出、超时、启动失败或截断输出都不能视为通过。
+
+```sh
+node src/cli.mjs test run REQ-0001 --command node --arg --test --arg path/to/test.mjs --criteria AC-001 --revision 14
+node src/cli.mjs transition REQ-0001 verifying --revision 15 --actor agent
+node src/cli.mjs transition REQ-0001 done --revision 16 --actor user --confirm --reason "验收通过"
+```
+
+`done` 要求全部任务完成、无未解决阻塞、每条验收标准有有效自动或人工证据，且证据对应当前验收标准。Agent 不得代确认。
 
 ## GitHub 导入
 

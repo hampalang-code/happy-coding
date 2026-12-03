@@ -19,7 +19,7 @@
  * @property {boolean} blocked
  * @property {string} blockedReason
  * @property {{status: "failed-verification" | "missing-evidence", reason: string} | null} verification
- * @property {({id: string, type: "git" | "manual" | "agent-summary", taskId?: string, createdAt: string} & Record<string, unknown>)[]} evidence
+ * @property {({id: string, type: "git" | "manual" | "agent-summary" | "test", taskId?: string, createdAt: string} & Record<string, unknown>)[]} evidence
  *
  * @typedef {object} RequirementEvent
  * @property {string} type
@@ -116,6 +116,11 @@ const elements = {
   previewAgent: query("#preview-agent", HTMLButtonElement),
   agentPreview: query("#agent-preview", HTMLElement),
   confirmAgent: query("#confirm-agent", HTMLButtonElement),
+  testDialog: query("#test-dialog", HTMLDialogElement),
+  confirmTest: query("#confirm-test", HTMLButtonElement),
+  testError: query("#test-error", HTMLElement),
+  doneDialog: query("#done-dialog", HTMLDialogElement),
+  confirmDone: query("#confirm-done", HTMLButtonElement),
   readyDialog: query("#ready-dialog", HTMLDialogElement),
   archiveDialog: query("#archive-dialog", HTMLDialogElement),
   confirmReady: query("#confirm-ready", HTMLButtonElement),
@@ -386,11 +391,11 @@ function renderLifecycleActions() {
     const button = document.createElement("button");
     button.type = "button";
     button.className = action.to === "ready" ? "button primary" : "button secondary";
-    button.textContent = action.to === "ready" ? "确认进入 ready" : action.kind === "backward" ? `退回 ${action.to}` : `进入 ${action.to}`;
+    button.textContent = action.to === "done" ? "确认进入 done" : action.to === "ready" ? "确认进入 ready" : action.kind === "backward" ? `退回 ${action.to}` : `进入 ${action.to}`;
     button.disabled = action.missingFields.length > 0;
     button.addEventListener("click", async () => {
       if (action.requiresConfirmation) {
-        showDialog(elements.readyDialog);
+        showDialog(action.to === "done" ? elements.doneDialog : elements.readyDialog);
         return;
       }
       let reason = `HTML 工作台进入 ${action.to}`;
@@ -497,7 +502,7 @@ async function performTransition(to, confirmed, reason) {
       body: JSON.stringify({ to, expectedRevision: state.selected.revision, actor: "user", confirmed, reason }),
     });
     await refresh(requirement.id);
-    showToast(to === "ready" ? "用户已确认 ready" : `需求已进入 ${to}`);
+    showToast(to === "done" ? "用户已确认 done" : to === "ready" ? "用户已确认 ready" : `需求已进入 ${to}`);
     return true;
   } catch (error) {
     showAppError(error);
@@ -547,11 +552,17 @@ function renderEvidence() {
     badge.textContent = evidence.type === "agent-summary" ? "Agent 自述" : evidence.type;
     header.append(badge);
     const title = document.createElement("strong");
-    title.textContent = evidence.type === "git" ? `${String(evidence.sha).slice(0, 8)} · ${String(evidence.title)}` : evidence.type === "manual" ? String(evidence.note) : String(evidence.goal);
+    title.textContent = evidence.type === "git" ? `${String(evidence.sha).slice(0, 8)} · ${String(evidence.title)}` : evidence.type === "manual" ? String(evidence.note) : evidence.type === "test" ? String(evidence.command) : String(evidence.goal);
     const task = document.createElement("div");
     task.className = "event-meta";
     task.textContent = evidence.taskId ? `关联 ${evidence.taskId}` : "关联需求";
     item.append(header, title, task);
+    if (evidence.type === "test") {
+      const result = document.createElement("p");
+      result.className = "event-meta";
+      result.textContent = `${String(evidence.result)} · ${Array.isArray(evidence.criteria) ? evidence.criteria.join(", ") : ""} · ${String(evidence.logPath)}`;
+      item.append(result);
+    }
     if (typeof evidence.url === "string") {
       const link = document.createElement("a");
       link.className = "evidence-link";
@@ -748,6 +759,58 @@ function fillTaskOptions(select) {
   }
 }
 
+/** @param {HTMLElement} container */
+function fillCriteria(container) {
+  container.replaceChildren();
+  if (!state.selected) return;
+  for (const [index, criterion] of state.selected.acceptanceCriteria.entries()) {
+    const id = `AC-${String(index + 1).padStart(3, "0")}`;
+    const label = document.createElement("label");
+    label.className = "criteria-option";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = true;
+    input.dataset.criterion = id;
+    const text = document.createElement("span");
+    text.textContent = `${id} · ${criterion}`;
+    label.append(input, text);
+    container.append(label);
+  }
+}
+
+/** @param {string} selector */
+function selectedCriteria(selector) {
+  return [...document.querySelectorAll(`${selector} input:checked`)].map((input) => /** @type {HTMLInputElement} */ (input).dataset.criterion);
+}
+
+/** @param {string} id */
+async function runTest(id) {
+  if (!state.selected) return;
+  elements.confirmTest.disabled = true;
+  elements.testError.hidden = true;
+  try {
+    await request(`/api/requirements/${id}/tests`, {
+      method: "POST",
+      body: JSON.stringify({
+        command: query("#test-command", HTMLInputElement).value,
+        args: query("#test-args", HTMLTextAreaElement).value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
+        criteria: selectedCriteria("#test-criteria"),
+        timeoutMs: Number(query("#test-timeout", HTMLInputElement).value),
+        expectedRevision: state.selected.revision,
+        actor: "user",
+      }),
+    });
+    closeDialog(elements.testDialog);
+    await refresh(id);
+    showToast("测试已执行并写入证据链");
+  } catch (error) {
+    elements.testError.textContent = `测试执行失败：${toUiError(error).message}。输入已保留。`;
+    elements.testError.hidden = false;
+  } finally {
+    elements.confirmTest.disabled = false;
+  }
+}
+
 /** @param {HTMLDialogElement} dialog @param {HTMLSelectElement} taskSelect */
 function openEvidenceDialog(dialog, taskSelect) {
   fillTaskOptions(taskSelect);
@@ -782,6 +845,7 @@ async function addManualEvidence(id) {
         note: query("#manual-note", HTMLTextAreaElement).value,
         url: query("#manual-url", HTMLInputElement).value.trim() || undefined,
         result: query("#manual-result", HTMLSelectElement).value,
+        criteria: selectedCriteria("#manual-criteria"),
         taskId: query("#manual-task", HTMLSelectElement).value || undefined,
         expectedRevision: state.selected.revision,
         actor: "user",
@@ -810,7 +874,7 @@ for (const id of ["#new-requirement", "#empty-create"]) {
 for (const id of ["#close-create", "#cancel-create"]) {
   query(id, HTMLElement).addEventListener("click", closeCreateDialog);
 }
-for (const dialog of [elements.createDialog, elements.readyDialog, elements.archiveDialog, elements.githubDialog, elements.gitDialog, elements.manualDialog, elements.agentDialog]) {
+for (const dialog of [elements.createDialog, elements.readyDialog, elements.archiveDialog, elements.githubDialog, elements.gitDialog, elements.manualDialog, elements.agentDialog, elements.testDialog, elements.doneDialog]) {
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();
     closeDialog(dialog);
@@ -855,7 +919,10 @@ elements.confirmGithub.addEventListener("click", async () => {
 });
 
 query("#git-evidence", HTMLElement).addEventListener("click", () => openEvidenceDialog(elements.gitDialog, query("#git-task", HTMLSelectElement)));
-query("#manual-evidence", HTMLElement).addEventListener("click", () => openEvidenceDialog(elements.manualDialog, query("#manual-task", HTMLSelectElement)));
+query("#manual-evidence", HTMLElement).addEventListener("click", () => {
+  fillCriteria(query("#manual-criteria", HTMLElement));
+  openEvidenceDialog(elements.manualDialog, query("#manual-task", HTMLSelectElement));
+});
 query("#agent-evidence", HTMLElement).addEventListener("click", () => openEvidenceDialog(elements.agentDialog, query("#agent-task", HTMLSelectElement)));
 elements.confirmGit.addEventListener("click", () => {
   if (state.selected) addGitEvidence(state.selected.id);
@@ -901,6 +968,22 @@ elements.confirmAgent.addEventListener("click", async () => {
   } finally {
     elements.confirmAgent.disabled = false;
   }
+});
+
+query("#test-evidence", HTMLElement).addEventListener("click", () => {
+  fillCriteria(query("#test-criteria", HTMLElement));
+  showDialog(elements.testDialog);
+});
+elements.confirmTest.addEventListener("click", () => {
+  if (state.selected) runTest(state.selected.id);
+});
+query("#cancel-test", HTMLElement).addEventListener("click", () => closeDialog(elements.testDialog));
+query("#cancel-done", HTMLElement).addEventListener("click", () => closeDialog(elements.doneDialog));
+elements.confirmDone.addEventListener("click", async () => {
+  elements.confirmDone.disabled = true;
+  const succeeded = await performTransition("done", true, "验收标准已有通过测试");
+  if (succeeded) closeDialog(elements.doneDialog);
+  elements.confirmDone.disabled = false;
 });
 
 elements.materializeTasks.addEventListener("click", async () => {

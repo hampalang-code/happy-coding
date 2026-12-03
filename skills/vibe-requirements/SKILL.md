@@ -122,6 +122,25 @@ node src/cli.mjs evidence summary REQ-0001 --goal "..." --action "..." --result 
 
 Secrets and private user paths are redacted before persistence. Agent summaries remain self-reports, not independent tool verification. Evidence dedupes by stable source ID and records events. `review` requires at least one evidence item and no `doing` task.
 
+## Verify acceptance and complete
+
+Run local tests only on explicit user request. Pass the executable separately from its arguments and map evidence to acceptance criteria:
+
+```sh
+node src/cli.mjs test run REQ-0001 --command node --arg --test --arg path/to/test.mjs --criteria AC-001 --revision 14
+```
+
+The command runs without a shell. Evidence records command, arguments, exit code, start/end times, result, acceptance criteria, and a log path under the ignored cache directory. Raw logs are not versioned. Non-zero exit, timeout, spawn failure, or truncated output must never be treated as passing.
+
+Enter `verifying` after review, then ask the user to confirm `done` themselves:
+
+```sh
+node src/cli.mjs transition REQ-0001 verifying --revision 15 --actor agent
+node src/cli.mjs transition REQ-0001 done --revision 16 --actor user --confirm --reason "..."
+```
+
+`done` requires all tasks done, no unresolved blockers, and valid automatic or human evidence for every acceptance criterion. The latest evidence must match the current criteria; changed criteria require fresh evidence. Agent identities cannot confirm done, and completed tasks alone never bypass the gate. The done event records the evidence IDs used.
+
 ## External edits and recovery
 
 Manual Markdown edits must increment the requirement's `revision` and update `updatedAt`; otherwise later writers cannot distinguish stale content by revision. The local service debounces valid changes and refreshes HTML through SSE. Never bypass schema validation or rewrite a damaged file just to make it parse.

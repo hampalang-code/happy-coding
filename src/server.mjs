@@ -22,6 +22,7 @@ const tasksRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/tas
 const taskRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/tasks/(T-\\d{3})$`);
 const blockRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/block$`);
 const verificationRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/verification$`);
+const testRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/tests$`);
 const gitEvidenceRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/evidence/git$`);
 const manualEvidenceRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/evidence/manual$`);
 const agentSummaryRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/evidence/agent-summary$`);
@@ -243,6 +244,13 @@ export async function startHttpServer(options = {}) {
       if (request.method === "GET" && evidenceMatch) {
         const requirement = await store.get(evidenceMatch[1]);
         return send(response, 200, { evidence: requirement.evidence });
+      }
+      const testMatch = url.pathname.match(testRoute);
+      if (request.method === "POST" && testMatch) {
+        const input = await readJson(request);
+        const result = await store.addTestEvidence(testMatch[1], input);
+        if (!result.duplicate) await index.invalidate();
+        return send(response, result.duplicate ? 200 : 201, result);
       }
       return send(response, 404, { error: { code: "NOT_FOUND", message: "Route not found" } });
     } catch (error) {

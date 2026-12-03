@@ -1,3 +1,5 @@
+import { doneBlockers } from "./verification-rules.mjs";
+
 /** @type {Record<string, number>} */
 const priorities = {
   approval: 1,
@@ -15,6 +17,9 @@ export function followUpSignals(requirement, now = new Date()) {
   if (requirement.blocked || (requirement.tasks || []).some((task) => task.state === "blocked")) signals.push("blocked");
   if (requirement.verification) signals.push(requirement.verification.status);
   if (requirement.evidence.some((item) => item.type === "manual" && item.result === "fail")) signals.push("failed-verification");
+  const blockers = doneBlockers(requirement);
+  if (blockers.some((item) => item.code === "VERIFICATION_FAILED") && !signals.includes("failed-verification")) signals.push("failed-verification");
+  if (requirement.state === "verifying" && blockers.some((item) => item.code === "MISSING_ACCEPTANCE_EVIDENCE")) signals.push("missing-evidence");
   const staleMs = Number(process.env.NEXT_STALE_MS ?? 7 * 24 * 60 * 60 * 1000);
   if (now.getTime() - new Date(requirement.updatedAt).getTime() >= staleMs) signals.push("stale");
   return signals;

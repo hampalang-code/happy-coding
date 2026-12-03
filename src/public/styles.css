@@ -184,8 +184,13 @@ input:hover, textarea:hover { border-color: var(--muted); }
 .evidence-item { padding-bottom: 14px; border-bottom: 1px solid var(--border); }
 .evidence-item strong { display: block; margin: 8px 0; overflow-wrap: anywhere; }
 .evidence-item time, .evidence-link { display: block; margin-top: 6px; color: var(--muted); font-size: 12px; }
+.evidence-item .event-meta { font-size: 14px; overflow-wrap: anywhere; }
 .evidence-link { min-height: 32px; color: var(--fg); }
 .agent-preview { max-height: 280px; overflow: auto; margin: 16px 0; padding: 12px; color: var(--muted); background: rgba(16, 17, 21, 0.76); border: 1px solid var(--border); border-radius: 10px; white-space: pre-wrap; font-family: var(--font-mono); font-size: 12px; }
+
+.criteria-picker { display: grid; gap: 8px; margin: 16px 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.criteria-option { display: flex; align-items: center; gap: 8px; min-height: 36px; margin: 0; }
+.criteria-option input { width: 24px; height: 24px; margin: 0; }
 
 .event-list { list-style: none; margin: 0; padding: 0; }
 .event-item { position: relative; margin-left: 6px; padding: 0 0 24px 24px; border-left: 1px solid var(--border); }

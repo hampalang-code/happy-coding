@@ -8,6 +8,8 @@ import { isGithubRequirement } from "./github-mapping.mjs";
 import { isTaskState } from "./task-rules.mjs";
 import { collectGitEvidence } from "./evidence.mjs";
 import { redactList, redactText } from "./redact.mjs";
+import { runTestCommand } from "./test-runner.mjs";
+import { criterionIds, currentCriteriaHash, doneBlockers, verificationEvidenceIds } from "./verification-rules.mjs";
 
 /**
  * @typedef {object} Requirement
@@ -29,7 +31,7 @@ import { redactList, redactText } from "./redact.mjs";
  * @property {boolean} blocked
  * @property {string} blockedReason
  * @property {{status: "failed-verification" | "missing-evidence", reason: string} | null} verification
- * @property {({id: string, type: "git" | "manual" | "agent-summary", taskId?: string, createdAt: string} & Record<string, unknown>)[]} evidence
+ * @property {({id: string, type: "git" | "manual" | "agent-summary" | "test", taskId?: string, createdAt: string, criteria?: string[]} & Record<string, unknown>)[]} evidence
  * @property {string} [sourceHash]
  * @property {boolean} [externalModified]
  */
@@ -221,7 +223,7 @@ export class RequirementStore {
 
   /**
    * @param {string} id
-   * @param {{note: string, url?: string, result: "pass" | "fail" | "info", taskId?: string, expectedRevision: number, actor?: string}} input
+   * @param {{note: string, url?: string, criteria?: string[], result: "pass" | "fail" | "info", taskId?: string, expectedRevision: number, actor?: string}} input
    */
   async addManualEvidence(id, input) {
     const note = requiredText(input.note, "note");
@@ -230,9 +232,10 @@ export class RequirementStore {
     const evidenceNote = redactText(note);
     /** @type {Requirement["evidence"][number]} */
     const evidence = {
-      id: stableEvidenceId("manual", { note: evidenceNote, url: input.url || "", result: input.result, taskId: input.taskId || "" }),
+      id: stableEvidenceId("manual", { note: evidenceNote, url: input.url || "", criteria: input.criteria || [], result: input.result, taskId: input.taskId || "" }),
       type: "manual",
       note: evidenceNote,
+      criteria: stringList(input.criteria || [], "criteria"),
       ...(input.url ? { url: input.url } : {}),
       result: input.result,
       createdAt: new Date().toISOString(),
@@ -290,9 +293,14 @@ export class RequirementStore {
       if (taskId && !current.tasks.some((task) => task.id === taskId)) {
         throw new DomainError("TASK_NOT_FOUND", `Task ${taskId} does not exist on ${id}`, 422);
       }
-      if (current.evidence.some((item) => item.id === evidence.id)) return { requirement: current, event: null };
       const now = new Date().toISOString();
-      const item = { ...evidence, createdAt: evidence.createdAt || now };
+      const item = { ...evidence, createdAt: evidence.createdAt || now, criteriaHash: currentCriteriaHash(current) };
+      if (Array.isArray(item.criteria)) {
+        for (const criterion of item.criteria) {
+          if (!criterionIds(current).includes(criterion)) throw new DomainError("INVALID_ACCEPTANCE_CRITERIA", `Unknown acceptance criterion ${criterion}`, 422);
+        }
+      }
+      if (current.evidence.some((item) => item.id === evidence.id)) return { requirement: current, event: null };
       const requirement = { ...current, evidence: [...current.evidence, item], revision: current.revision + 1, updatedAt: now };
       const event = {
         eventId: randomUUID(),
@@ -306,6 +314,15 @@ export class RequirementStore {
       return { requirement, event };
     });
     return { evidence, requirement, duplicate: requirement.revision === existing.revision };
+  }
+
+  /**
+   * @param {string} id
+   * @param {{command: string, args?: string[], criteria: string[], timeoutMs?: number, expectedRevision: number, actor?: string, taskId?: string}} input
+   */
+  async addTestEvidence(id, input) {
+    const evidence = await runTestCommand(this.cwd, await this.get(id), input);
+    return this.addEvidence(id, evidence, input.expectedRevision, input.actor || "agent", input.taskId);
   }
 
   /**
@@ -548,7 +565,7 @@ export class RequirementStore {
         actor,
         reason,
         at: now,
-        data: { from: current.state, to: input.to },
+        data: { from: current.state, to: input.to, ...(input.to === "done" ? { evidenceIds: verificationEvidenceIds(current) } : {}) },
       };
       return { requirement, event };
     });
@@ -832,7 +849,7 @@ function parseEvidence(source) {
   if (!Array.isArray(value)) throw new DomainError("INVALID_EVIDENCE", "evidence must be an array", 422);
   const ids = new Set();
   return value.map((item) => {
-    if (!item || typeof item !== "object" || !["git", "manual", "agent-summary"].includes(item.type) || ids.has(item.id)) {
+    if (!item || typeof item !== "object" || !["git", "manual", "agent-summary", "test"].includes(item.type) || ids.has(item.id)) {
       throw new DomainError("INVALID_EVIDENCE", "Invalid evidence metadata", 422);
     }
     ids.add(item.id);

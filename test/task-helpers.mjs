@@ -52,3 +52,20 @@ export async function createInProgressRequirement(url) {
   });
   return { id, revision: revision + 4 };
 }
+
+export async function createReviewRequirement(url, criteria = ["AC-001"]) {
+  const { id, revision } = await createInProgressRequirement(url);
+  await api(url, `/api/requirements/${id}/tasks/T-001`, {
+    method: "PATCH",
+    body: JSON.stringify({ state: "done", expectedRevision: revision, actor: "agent" }),
+  });
+  await api(url, `/api/requirements/${id}/evidence/manual`, {
+    method: "POST",
+    body: JSON.stringify({ note: "实现已完成，进入评审", result: "pass", criteria, expectedRevision: revision + 1, actor: "user" }),
+  });
+  await api(url, `/api/requirements/${id}/transitions`, {
+    method: "POST",
+    body: JSON.stringify({ to: "review", expectedRevision: revision + 2, actor: "agent", reason: "证据已齐备" }),
+  });
+  return { id, revision: revision + 3 };
+}

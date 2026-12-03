@@ -81,6 +81,16 @@ try {
       expectedRevision: Number(option(args, "--revision")),
       actor: optionalOption(args, "--actor"),
     }), null, 2));
+  } else if (command === "test" && args[0] === "run") {
+    console.log(JSON.stringify(await store.addTestEvidence(args[1] || "", {
+      command: option(args, "--command"),
+      args: listOption(args, "--arg") || [],
+      criteria: listOption(args, "--criteria") || [],
+      timeoutMs: Number(optionalOption(args, "--timeout")) || undefined,
+      expectedRevision: Number(option(args, "--revision")),
+      actor: optionalOption(args, "--actor"),
+      taskId: optionalOption(args, "--task"),
+    }), null, 2));
   } else if (command === "evidence" && args[0] === "git") {
     console.log(JSON.stringify(await store.addGitEvidence(args[1] || "", {
       sha: optionalOption(args, "--sha"),
@@ -143,9 +153,9 @@ try {
       reason: optionalOption(args, "--reason"),
     }), null, 2));
   } else {
-    console.log("Commands: create --title <title> --problem <problem> | list [--all] | show <id> | update <id> [fields] --revision <number> | materialize <id> --revision <number> --assignee <agent> | task add <id> --title <title> --revision <number> [--assignee <agent>] | task update <id> <taskId> [--state <state>] [--assignee <agent>] --revision <number> | block <id> --blocked <boolean> --revision <number> [--reason <reason>] | verify <id> --status <status> --reason <reason> --revision <number> | evidence git <id> [--sha <sha>] [--task <taskId>] --revision <number> | evidence manual <id> --note <note> --result <result> --revision <number> | evidence summary <id> --goal <goal> [--action <action>] [--result <result>] [--open <item>] [--confirm] --revision <number> | transition <id> <state> --revision <number> [--actor <actor>] [--confirm] [--reason <reason>] | accept <id> --revision <number> --actor user [--reason <reason>] | archive <id> --revision <number> --actor user [--reason <reason>] | github-list | import <number> | doctor | reindex | serve [--port <port>]");
+    console.log("Commands: create --title <title> --problem <problem> | list [--all] | show <id> | update <id> [fields] --revision <number> | materialize <id> --revision <number> --assignee <agent> | task add <id> --title <title> --revision <number> [--assignee <agent>] | task update <id> <taskId> [--state <state>] [--assignee <agent>] --revision <number> | block <id> --blocked <boolean> --revision <number> [--reason <reason>] | verify <id> --status <status> --reason <reason> --revision <number> | test run <id> --command <command> [--arg <arg>] [--criteria <criterion>] --revision <number> [--timeout <ms>] | evidence git <id> [--sha <sha>] [--task <taskId>] --revision <number> | evidence manual <id> --note <note> --result <result> --revision <number> | evidence summary <id> --goal <goal> [--action <action>] [--result <result>] [--open <item>] [--confirm] --revision <number> | transition <id> <state> --revision <number> [--actor <actor>] [--confirm] [--reason <reason>] | accept <id> --revision <number> --actor user [--reason <reason>] | archive <id> --revision <number> --actor user [--reason <reason>] | github-list | import <number> | doctor | reindex | serve [--port <port>]");
   }
-  if (["create", "update", "transition", "archive", "materialize", "task", "block", "accept", "import", "verify", "evidence"].includes(command)) {
+  if (["create", "update", "transition", "archive", "materialize", "task", "block", "accept", "import", "verify", "evidence", "test"].includes(command)) {
     await new RequirementIndex(process.cwd()).invalidate();
   }
 } catch (error) {

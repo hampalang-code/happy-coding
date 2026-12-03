@@ -195,6 +195,7 @@
         <button class="button secondary" id="git-evidence" type="button">关联 Git 提交</button>
         <button class="button secondary" id="manual-evidence" type="button">添加人工验证</button>
         <button class="button secondary" id="agent-evidence" type="button">记录 Agent 摘要</button>
+        <button class="button secondary" id="test-evidence" type="button">运行本地测试</button>
       </div>
       <div class="evidence-list" id="evidence-list"></div>
       <p class="panel-note">创建与修订按发生顺序写入 JSONL，不依赖界面内存。</p>
@@ -280,6 +281,7 @@
     <input id="manual-url" type="url" placeholder="https://...">
     <label for="manual-result">验证结果</label>
     <select id="manual-result"><option value="pass">pass</option><option value="fail">fail</option><option value="info">info</option></select>
+    <fieldset class="criteria-picker" id="manual-criteria"><legend>映射验收标准</legend></fieldset>
     <label for="manual-task">关联任务</label>
     <select id="manual-task"></select>
     <div class="form-actions"><button class="button secondary" id="cancel-manual" type="button">取消</button><button class="button primary" id="confirm-manual" type="button">保存人工验证</button></div>
@@ -305,6 +307,28 @@
       <button class="button secondary" id="preview-agent" type="button">预览脱敏</button>
       <button class="button primary" id="confirm-agent" type="button" disabled>确认保存摘要</button>
     </div>
+  </dialog>
+
+  <dialog class="create-dialog" id="test-dialog" aria-labelledby="test-title">
+    <p class="section-kicker">LOCAL TEST EVIDENCE</p>
+    <h2 id="test-title">运行本地测试</h2>
+    <p class="dialog-intro">测试只在这次显式操作中执行。原始输出写入被忽略的缓存目录，事实源只保存脱敏后的结果摘要。</p>
+    <label for="test-command">命令</label>
+    <input id="test-command" value="node" autocomplete="off">
+    <label for="test-args">参数（每行一个）</label>
+    <textarea id="test-args" rows="4"></textarea>
+    <fieldset class="criteria-picker" id="test-criteria"><legend>映射验收标准</legend></fieldset>
+    <label for="test-timeout">超时（毫秒）</label>
+    <input id="test-timeout" type="number" min="1" value="60000">
+    <p class="form-error" id="test-error" role="alert" hidden></p>
+    <div class="form-actions"><button class="button secondary" id="cancel-test" type="button">取消</button><button class="button primary" id="confirm-test" type="button">运行测试</button></div>
+  </dialog>
+
+  <dialog class="create-dialog" id="done-dialog" aria-labelledby="done-title">
+    <p class="section-kicker">HUMAN ACCEPTANCE</p>
+    <h2 id="done-title">确认需求完成</h2>
+    <p class="dialog-intro" id="done-summary">只有全部任务完成、没有阻塞且每条验收标准都有有效证据，才能进入 done。</p>
+    <div class="form-actions"><button class="button secondary" id="cancel-done" type="button">返回验证</button><button class="button primary" id="confirm-done" type="button">确认 done</button></div>
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
