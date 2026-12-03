@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 
-const serverScript = fileURLToPath(new URL("../skills/vibe-requirements/server.mjs", import.meta.url));
+const serverScript = fileURLToPath(new URL("../skills/happy-code/server.mjs", import.meta.url));
 
 function runPatch(cwd, patch) {
   return new Promise((resolve, reject) => {

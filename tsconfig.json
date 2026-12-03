@@ -11,5 +11,5 @@
     "types": ["node"],
     "lib": ["ES2023", "DOM", "DOM.Iterable"]
   },
-  "include": ["skills/vibe-requirements/*.mjs"]
+  "include": ["skills/happy-code/*.mjs"]
 }

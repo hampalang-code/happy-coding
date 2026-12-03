@@ -1,14 +1,14 @@
 ---
-name: vibe-requirements
+name: happy-code
 description: Local-first Agent ↔ HTML live collaboration workbench for requirements, design, plan, and tasks. Runs per-project with zero install and zero backend dependencies, modeled after grill-with-ui.
 ---
 
-# vibe-requirements
+# happy-code
 
 `$SKILL` is the folder holding this file. Everything is plain Node.js with **zero install** and **per-project data**:
 
-- `<project>/.vibe-requirements/state.json` — **yours alone** (updated only via `patch`).
-- `<project>/.vibe-requirements/events.jsonl` — **the HTML page's alone** (one JSON line per user action).
+- `<project>/.happy-code/state.json` — **yours alone** (updated only via `patch`).
+- `<project>/.happy-code/events.jsonl` — **the HTML page's alone** (one JSON line per user action).
 
 ## Workflow
 

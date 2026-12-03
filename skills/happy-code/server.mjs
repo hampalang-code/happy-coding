@@ -203,7 +203,7 @@ function opt(args, flag) {
 }
 
 const [cmd = "help", ...args] = process.argv.slice(2);
-const dataDir = opt(args, "--dir") || join(process.cwd(), ".vibe-requirements");
+const dataDir = opt(args, "--dir") || join(process.cwd(), ".happy-code");
 
 try {
   if (cmd === "serve") {
