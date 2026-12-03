@@ -98,7 +98,7 @@ test("三栏极简工作台支持项目级数据、左栏增删改、中栏四�
     await page.waitForTimeout(1200);
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-q-note")), "q1");
     await page.keyboard.type("加上每周复盘");
-    await page.click("#approve-stage");
+    await page.click("#grill-finish");
 
     const code = await new Promise((resolve) => waitProc.once("close", resolve));
     assert.equal(code, 0);

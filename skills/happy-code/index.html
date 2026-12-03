@@ -88,6 +88,9 @@
     .composer { padding: 12px 16px; border-top: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; gap: 8px; }
     .composer textarea { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); resize: vertical; }
     .composer-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+    .tab-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+    .tab-panel[hidden] { display: none; }
+    .panel-bar { padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--panel-2); display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: var(--muted); }
 
     /* Right: Agent status + Thread */
     .agent-card { padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2); margin-bottom: 14px; }
@@ -137,10 +140,7 @@
       <section class="pane center-pane" aria-label="需求详情">
         <div class="pane-head">
           <h2 id="detail-title">请选择或新建一条需求</h2>
-          <div class="req-actions">
-            <span class="req-stage" id="detail-stage"></span>
-            <button class="btn icon" id="toggle-edit-mode" type="button" hidden>编辑</button>
-          </div>
+          <span class="req-stage" id="detail-stage"></span>
         </div>
         <div class="tabs" role="tablist">
           <button class="tab" type="button" role="tab" data-tab="grill" aria-selected="false">0. 访谈</button>
@@ -149,24 +149,62 @@
           <button class="tab" type="button" role="tab" data-tab="plan" aria-selected="false">3. 计划</button>
           <button class="tab" type="button" role="tab" data-tab="tasks" aria-selected="false">4. 任务</button>
         </div>
-        <div class="pane-body" id="center-body">
-          <div class="empty" id="center-empty">在左侧新建或选择一条需求开始协作。</div>
-          <div class="grill-list" id="grill-view" hidden></div>
-          <div class="md-preview" id="doc-preview" hidden></div>
-          <textarea class="doc-editor" id="doc-editor" hidden placeholder="在此编辑 Markdown 内容…"></textarea>
-          <div id="tasks-view" hidden>
+        <div class="empty" id="center-empty">在左侧新建或选择一条需求开始协作。</div>
+
+        <!-- Panel 0: Grill -->
+        <div class="tab-panel" id="panel-grill" hidden>
+          <div class="panel-bar">
+            <span id="grill-progress">访谈进度：0 / 0</span>
+            <span>逐题点选或补充，完成后发给 Agent</span>
+          </div>
+          <div class="pane-body"><div class="grill-list" id="grill-view"></div></div>
+          <div class="composer">
+            <textarea id="grill-note" rows="2" placeholder="对本轮访谈的整体补充说明（可选）…"></textarea>
+            <div class="composer-actions">
+              <button class="btn" id="grill-send" type="button">发送本轮回答给 Agent</button>
+              <button class="btn ok" id="grill-finish" type="button">结束访谈并生成需求</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Panel 1-3: Doc (Requirement / Design / Plan) -->
+        <div class="tab-panel" id="panel-doc" hidden>
+          <div class="panel-bar">
+            <span id="doc-bar-label">文档审阅</span>
+            <button class="btn icon" id="toggle-edit-mode" type="button">编辑</button>
+          </div>
+          <div class="pane-body">
+            <div class="md-preview" id="doc-preview"></div>
+            <textarea class="doc-editor" id="doc-editor" hidden placeholder="在此编辑 Markdown 内容…"></textarea>
+          </div>
+          <div class="composer">
+            <textarea id="doc-reply" rows="2" placeholder="输入对当前文档的修改意见…"></textarea>
+            <div class="composer-actions">
+              <button class="btn" id="doc-send" type="button">发送修改意见给 Agent</button>
+              <button class="btn ok" id="doc-approve" type="button">批准并进入下一阶段</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Panel 4: Tasks -->
+        <div class="tab-panel" id="panel-tasks" hidden>
+          <div class="panel-bar">
+            <span id="tasks-progress">任务进度：0 / 0</span>
+            <span>可直接调整任务并同步给 Agent</span>
+          </div>
+          <div class="pane-body">
             <div class="task-list" id="task-list"></div>
             <form class="task-add" id="task-add-form">
               <input id="task-new-title" type="text" placeholder="添加一条新任务…" autocomplete="off">
               <button class="btn" type="submit">添加任务</button>
             </form>
           </div>
-        </div>
-        <div class="composer">
-          <textarea id="reply-input" rows="2" placeholder="输入反馈或指令，发送给 Coding Agent…"></textarea>
-          <div class="composer-actions">
-            <button class="btn" id="send-feedback" type="button">发送给 Agent</button>
-            <button class="btn ok" id="approve-stage" type="button">批准并进入下一阶段</button>
+          <div class="composer">
+            <textarea id="tasks-reply" rows="2" placeholder="给正在执行任务的 Agent 留言或补充要求…"></textarea>
+            <div class="composer-actions">
+              <button class="btn" id="tasks-send" type="button">同步任务调整给 Agent</button>
+              <button class="btn ok" id="tasks-approve" type="button">确认验收完成</button>
+            </div>
           </div>
         </div>
       </section>
@@ -363,26 +401,37 @@
       for (const btn of document.querySelectorAll("[data-tab]")) {
         btn.setAttribute("aria-selected", String(btn.dataset.tab === state.activeTab));
       }
-      const isDocTab = req && ["requirement", "design", "plan"].includes(state.activeTab);
+      const isDocTab = Boolean(req && ["requirement", "design", "plan"].includes(state.activeTab));
       $("center-empty").hidden = Boolean(req);
-      $("grill-view").hidden = !req || state.activeTab !== "grill";
-      $("doc-preview").hidden = !isDocTab || state.editMode;
-      $("doc-editor").hidden = !isDocTab || !state.editMode;
-      $("tasks-view").hidden = !req || state.activeTab !== "tasks";
-      $("toggle-edit-mode").hidden = !isDocTab;
-      $("toggle-edit-mode").textContent = state.editMode ? "预览" : "编辑";
+      $("panel-grill").hidden = !req || state.activeTab !== "grill";
+      $("panel-doc").hidden = !isDocTab;
+      $("panel-tasks").hidden = !req || state.activeTab !== "tasks";
       $("detail-title").textContent = req ? req.title : "请选择或新建一条需求";
       $("detail-stage").textContent = req ? `当前阶段：${req.stage}` : "";
       if (!req) return;
 
       if (state.activeTab === "grill") {
+        const qs = req.questions || [];
+        const answered = qs.filter((q) => q.status === "answered" || state.stagedAnswers[q.id]?.option || state.stagedAnswers[q.id]?.text).length;
+        $("grill-progress").textContent = `访谈进度：已答 ${answered} / 共 ${qs.length} 题`;
         renderGrill(req);
       } else if (isDocTab) {
+        const labels = {
+          requirement: { bar: "1. 需求文档", approve: "批准需求并进入设计" },
+          design: { bar: "2. 设计文档", approve: "批准设计并进入计划" },
+          plan: { bar: "3. 实施计划", approve: "批准计划并进入任务" },
+        };
+        $("doc-bar-label").textContent = labels[state.activeTab].bar;
+        $("doc-approve").textContent = labels[state.activeTab].approve;
+        $("doc-preview").hidden = state.editMode;
+        $("doc-editor").hidden = !state.editMode;
+        $("toggle-edit-mode").textContent = state.editMode ? "预览" : "编辑";
         if (!state.dirtyDoc) $("doc-editor").value = req[state.activeTab] || "";
         if (!state.editMode) $("doc-preview").innerHTML = renderBlockMd($("doc-editor").value);
-      }
-      if (state.activeTab === "tasks") {
+      } else if (state.activeTab === "tasks") {
         if (!state.dirtyTasks) state.localTasks = structuredClone(req.tasks || []);
+        const doneCount = state.localTasks.filter((t) => t.status === "done").length;
+        $("tasks-progress").textContent = `任务进度：已完成 ${doneCount} / 共 ${state.localTasks.length} 项`;
         renderTasks();
       }
     }
@@ -588,40 +637,52 @@
       renderTasks();
     });
 
-    async function sendStage(kind) {
+    async function sendGrill(eventKind) {
       const req = currentReq();
       if (!req) return showToast("请先选择一条需求");
-      const text = $("reply-input").value.trim();
-      if (state.activeTab === "grill") {
-        const answers = Object.entries(state.stagedAnswers).map(([qid, ans]) => ({ id: qid, ...ans }));
-        const eventKind = kind === "stage.approve" ? "grill.finish" : "grill.send";
-        await postEvent({ kind: eventKind, id: req.id, stage: "grill", answers, text });
-        req.thread = [...(req.thread || []), { who: "user", stage: "grill", action: eventKind, text: text || `已提交 ${answers.length} 题访谈回答` }];
-        state.stagedAnswers = {};
-        $("reply-input").value = "";
-        render();
-        return showToast(eventKind === "grill.finish" ? "已结束访谈，Agent 正在生成需求" : "访谈回答已发送给 Agent");
-      }
-      const payload = {
-        kind,
-        id: req.id,
-        stage: state.activeTab,
-        text,
-        ...(state.activeTab === "tasks" ? { tasks: state.localTasks } : { content: $("doc-editor").value }),
-      };
-      await postEvent(payload);
-      req.thread = [...(req.thread || []), { who: "user", stage: state.activeTab, action: kind === "stage.approve" ? "approve" : "feedback", text: text || "已提交编辑" }];
-      if (state.activeTab === "tasks") req.tasks = structuredClone(state.localTasks);
-      else req[state.activeTab] = $("doc-editor").value;
-      $("reply-input").value = "";
-      state.dirtyDoc = false;
-      state.dirtyTasks = false;
+      const text = $("grill-note").value.trim();
+      const answers = Object.entries(state.stagedAnswers).map(([qid, ans]) => ({ id: qid, ...ans }));
+      await postEvent({ kind: eventKind, id: req.id, stage: "grill", answers, text });
+      req.thread = [...(req.thread || []), { who: "user", stage: "grill", action: eventKind, text: text || `已提交 ${answers.length} 题访谈回答` }];
+      state.stagedAnswers = {};
+      $("grill-note").value = "";
       render();
-      showToast(kind === "stage.approve" ? "已批准并通知 Agent 进入下一阶段" : "已发送给 Agent");
+      showToast(eventKind === "grill.finish" ? "已结束访谈，Agent 正在生成需求" : "访谈回答已发送给 Agent");
     }
 
-    $("send-feedback").addEventListener("click", () => sendStage("stage.send"));
-    $("approve-stage").addEventListener("click", () => sendStage("stage.approve"));
+    async function sendDoc(kind) {
+      const req = currentReq();
+      if (!req) return showToast("请先选择一条需求");
+      const text = $("doc-reply").value.trim();
+      const content = $("doc-editor").value;
+      await postEvent({ kind, id: req.id, stage: state.activeTab, text, content });
+      req.thread = [...(req.thread || []), { who: "user", stage: state.activeTab, action: kind === "stage.approve" ? "approve" : "feedback", text: text || "已提交文档修改" }];
+      req[state.activeTab] = content;
+      $("doc-reply").value = "";
+      state.dirtyDoc = false;
+      render();
+      showToast(kind === "stage.approve" ? "已批准并通知 Agent 进入下一阶段" : "修改意见已发送给 Agent");
+    }
+
+    async function sendTasks(kind) {
+      const req = currentReq();
+      if (!req) return showToast("请先选择一条需求");
+      const text = $("tasks-reply").value.trim();
+      await postEvent({ kind, id: req.id, stage: "tasks", text, tasks: state.localTasks });
+      req.thread = [...(req.thread || []), { who: "user", stage: "tasks", action: kind === "stage.approve" ? "approve" : "feedback", text: text || "已同步任务调整" }];
+      req.tasks = structuredClone(state.localTasks);
+      $("tasks-reply").value = "";
+      state.dirtyTasks = false;
+      render();
+      showToast(kind === "stage.approve" ? "已确认验收完成" : "任务调整已同步给 Agent");
+    }
+
+    $("grill-send").addEventListener("click", () => sendGrill("grill.send"));
+    $("grill-finish").addEventListener("click", () => sendGrill("grill.finish"));
+    $("doc-send").addEventListener("click", () => sendDoc("stage.send"));
+    $("doc-approve").addEventListener("click", () => sendDoc("stage.approve"));
+    $("tasks-send").addEventListener("click", () => sendTasks("stage.send"));
+    $("tasks-approve").addEventListener("click", () => sendTasks("stage.approve"));
 
     async function syncState() {
       try {
