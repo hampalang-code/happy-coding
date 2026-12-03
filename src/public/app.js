@@ -20,6 +20,10 @@
  * @property {string} blockedReason
  * @property {{status: "failed-verification" | "missing-evidence", reason: string} | null} verification
  * @property {({id: string, type: "git" | "manual" | "agent-summary" | "test", taskId?: string, createdAt: string} & Record<string, unknown>)[]} evidence
+ * @property {boolean} reopened
+ * @property {string} reopenedReason
+ * @property {{id: string, relation: string, feedbackId?: string}[]} relatedRequirements
+ * @property {{id: string, body: string, source: string, author: string, classification: string, suggestedClassification?: string, reason?: string, relatedRequirementId?: string, createdAt: string}[]} feedback
  *
  * @typedef {object} RequirementEvent
  * @property {string} type
@@ -43,7 +47,7 @@
  * @typedef {Error & {code?: string}} UiError
  */
 
-/** @type {{requirements: Requirement[], selected: Requirement | null, events: RequirementEvent[], actions: RequirementActions, diagnostics: Diagnostic[], editing: boolean, editBaseRevision: number, followUps: Record<string, string[]>, nextItems: {requirementId: string, title: string, kind: string, reason: string, action: string}[], taskStates: string[], taskUpdating: boolean, criteria: {id: string, text: string}[], evidence: Requirement["evidence"], filters: {q: string, state: string, label: string, followUp: string, blocked: boolean}}} */
+/** @type {{requirements: Requirement[], selected: Requirement | null, events: RequirementEvent[], actions: RequirementActions, diagnostics: Diagnostic[], editing: boolean, editBaseRevision: number, followUps: Record<string, string[]>, nextItems: {requirementId: string, title: string, kind: string, reason: string, action: string}[], taskStates: string[], taskUpdating: boolean, criteria: {id: string, text: string}[], evidence: Requirement["evidence"], pendingFeedbackId: string, filters: {q: string, state: string, label: string, followUp: string, blocked: boolean}}} */
 const state = {
   requirements: [],
   selected: null,
@@ -58,6 +62,7 @@ const state = {
   taskUpdating: false,
   criteria: [],
   evidence: [],
+  pendingFeedbackId: "",
   filters: { q: "", state: "", label: "", followUp: "", blocked: false },
 };
 
@@ -344,6 +349,7 @@ function renderDetail() {
   renderClarificationFields();
   renderLifecycleActions();
   renderTasks();
+  renderFeedback();
 }
 
 /** @type {Record<string, string>} */
@@ -610,6 +616,10 @@ function renderEvents() {
       "requirement.unblocked": "阻塞已解除",
       "evidence.added": "证据已加入交付链",
       "verification.recorded": "验证跟进已记录",
+      "feedback.added": "反馈已记录",
+      "feedback.confirmed": "反馈分类已确认",
+      "requirement.reopened": "需求已重开",
+      "requirement.linked": "已关联新需求",
     };
     title.textContent = event.type === "requirement.transitioned"
       ? `状态迁移：${event.data?.from || "未知"} → ${event.data?.to || "未知"}`
@@ -869,6 +879,132 @@ function agentSummaryInput() {
     openItems: query("#agent-open-items", HTMLTextAreaElement).value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
   };
 }
+
+function renderFeedback() {
+  const requirement = state.selected;
+  if (!requirement) return;
+  const banner = query("#reopened-banner", HTMLElement);
+  banner.hidden = !requirement.reopened;
+  banner.textContent = requirement.reopened ? `已重开：${requirement.reopenedReason || "缺陷反馈触发重开"}` : "";
+
+  const relatedList = query("#related-list", HTMLElement);
+  relatedList.replaceChildren();
+  for (const link of requirement.relatedRequirements || []) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "button secondary related-link";
+    button.textContent = `${link.relation}: ${link.id}`;
+    button.addEventListener("click", () => selectRequirement(link.id));
+    relatedList.append(button);
+  }
+
+  const list = query("#feedback-list", HTMLElement);
+  list.replaceChildren();
+  const items = requirement.feedback || [];
+  if (items.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "field-empty";
+    empty.textContent = "暂无反馈记录。";
+    list.append(empty);
+    return;
+  }
+  for (const item of items) {
+    const card = document.createElement("article");
+    card.className = "evidence-item";
+    card.dataset.feedbackId = item.id;
+    const header = document.createElement("div");
+    header.className = "evidence-header";
+    const badge = document.createElement("span");
+    badge.className = "signal-badge";
+    badge.textContent = item.classification;
+    header.append(badge);
+    if (item.suggestedClassification) {
+      const suggested = document.createElement("span");
+      suggested.className = "label-badge";
+      suggested.textContent = `建议: ${item.suggestedClassification}`;
+      header.append(suggested);
+    }
+    const body = document.createElement("p");
+    body.textContent = item.body;
+    card.append(header, body);
+    if (item.classification === "unclassified") {
+      const confirmButton = document.createElement("button");
+      confirmButton.type = "button";
+      confirmButton.className = "button secondary";
+      confirmButton.dataset.confirmFeedback = item.id;
+      confirmButton.textContent = "确认分类";
+      confirmButton.addEventListener("click", () => {
+        state.pendingFeedbackId = item.id;
+        query("#feedback-classification", HTMLSelectElement).value = item.suggestedClassification || "discussion";
+        query("#feedback-target-state", HTMLSelectElement).value = "review";
+        query("#feedback-new-title", HTMLInputElement).value = "";
+        query("#feedback-reason", HTMLTextAreaElement).value = "";
+        showDialog(query("#feedback-dialog", HTMLDialogElement));
+      });
+      card.append(confirmButton);
+    } else if (item.relatedRequirementId) {
+      const jump = document.createElement("button");
+      jump.type = "button";
+      jump.className = "button secondary";
+      jump.textContent = `查看关联需求 ${item.relatedRequirementId}`;
+      jump.addEventListener("click", () => selectRequirement(item.relatedRequirementId || ""));
+      card.append(jump);
+    }
+    list.append(card);
+  }
+}
+
+query("#feedback-add-form", HTMLFormElement).addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!state.selected) return;
+  const bodyInput = query("#feedback-body", HTMLInputElement);
+  const suggestInput = query("#feedback-suggest", HTMLSelectElement);
+  try {
+    await request(`/api/requirements/${state.selected.id}/feedback`, {
+      method: "POST",
+      body: JSON.stringify({
+        body: bodyInput.value,
+        suggestedClassification: suggestInput.value || undefined,
+        expectedRevision: state.selected.revision,
+        actor: "user",
+      }),
+    });
+    bodyInput.value = "";
+    suggestInput.value = "";
+    await refresh(state.selected.id);
+    showToast("反馈已添加（未分类）");
+  } catch (error) {
+    showAppError(error);
+  }
+});
+
+query("#cancel-feedback", HTMLButtonElement).addEventListener("click", () => closeDialog(query("#feedback-dialog", HTMLDialogElement)));
+query("#confirm-feedback", HTMLButtonElement).addEventListener("click", async () => {
+  if (!state.selected || !state.pendingFeedbackId) return;
+  const classification = query("#feedback-classification", HTMLSelectElement).value;
+  const targetState = query("#feedback-target-state", HTMLSelectElement).value;
+  const title = query("#feedback-new-title", HTMLInputElement).value.trim();
+  const reason = query("#feedback-reason", HTMLTextAreaElement).value.trim();
+  try {
+    const result = await request(`/api/requirements/${state.selected.id}/feedback/${state.pendingFeedbackId}/confirm`, {
+      method: "POST",
+      body: JSON.stringify({
+        classification,
+        ...(classification === "defect" ? { targetState } : {}),
+        ...(classification === "new-scope" && title ? { title } : {}),
+        reason,
+        expectedRevision: state.selected.revision,
+        actor: "user",
+        confirmed: true,
+      }),
+    });
+    closeDialog(query("#feedback-dialog", HTMLDialogElement));
+    await refresh(state.selected.id);
+    showToast(result.createdRequirement ? `已创建关联需求 ${result.createdRequirement.id}` : "反馈分类已确认");
+  } catch (error) {
+    showAppError(error);
+  }
+});
 
 for (const id of ["#new-requirement", "#empty-create"]) {
   query(id, HTMLElement).addEventListener("click", openCreateDialog);

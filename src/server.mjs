@@ -28,6 +28,8 @@ const gitEvidenceRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE
 const manualEvidenceRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/evidence/manual$`);
 const agentSummaryRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/evidence/agent-summary$`);
 const evidenceRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/evidence$`);
+const feedbackRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/feedback$`);
+const feedbackConfirmRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/feedback/(FB-\\d{3,})/confirm$`);
 
 /** @type {Record<string, [string, string]>} */
 const publicFiles = {
@@ -256,6 +258,20 @@ export async function startHttpServer(options = {}) {
         const result = await store.addTestEvidence(testMatch[1], input);
         if (!result.duplicate) await index.invalidate();
         return send(response, result.duplicate ? 200 : 201, result);
+      }
+      const feedbackMatch = url.pathname.match(feedbackRoute);
+      if (request.method === "POST" && feedbackMatch) {
+        const input = await readJson(request);
+        const result = await store.addFeedback(feedbackMatch[1], input);
+        await index.invalidate();
+        return send(response, 201, result);
+      }
+      const feedbackConfirmMatch = url.pathname.match(feedbackConfirmRoute);
+      if (request.method === "POST" && feedbackConfirmMatch) {
+        const input = await readJson(request);
+        const result = await store.confirmFeedback(feedbackConfirmMatch[1], feedbackConfirmMatch[2], input);
+        await index.invalidate();
+        return send(response, result.createdRequirement ? 201 : 200, result);
       }
       return send(response, 404, { error: { code: "NOT_FOUND", message: "Route not found" } });
     } catch (error) {

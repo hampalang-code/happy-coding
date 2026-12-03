@@ -32,6 +32,10 @@ import { criterionIds, currentCriteriaHash, doneBlockers, verificationEvidenceId
  * @property {string} blockedReason
  * @property {{status: "failed-verification" | "missing-evidence", reason: string} | null} verification
  * @property {({id: string, type: "git" | "manual" | "agent-summary" | "test", taskId?: string, createdAt: string, criteria?: string[]} & Record<string, unknown>)[]} evidence
+ * @property {boolean} reopened
+ * @property {string} reopenedReason
+ * @property {{id: string, relation: "spawned-from" | "follow-up" | "related", feedbackId?: string}[]} relatedRequirements
+ * @property {{id: string, body: string, source: "local" | "github", author: string, classification: "unclassified" | "discussion" | "defect" | "new-scope", suggestedClassification?: "discussion" | "defect" | "new-scope", confirmedBy?: string, confirmedAt?: string, reason?: string, relatedRequirementId?: string, createdAt: string}[]} feedback
  * @property {string} [sourceHash]
  * @property {boolean} [externalModified]
  */
@@ -121,6 +125,10 @@ export class RequirementStore {
         blockedReason: "",
         verification: null,
         evidence: [],
+        reopened: false,
+        reopenedReason: "",
+        relatedRequirements: [],
+        feedback: [],
       };
       const event = {
         eventId: randomUUID(),
@@ -169,6 +177,10 @@ export class RequirementStore {
         blockedReason: "",
         verification: null,
         evidence: [],
+        reopened: false,
+        reopenedReason: "",
+        relatedRequirements: [],
+        feedback: [],
       };
       const event = {
         eventId: randomUUID(),
@@ -417,6 +429,243 @@ export class RequirementStore {
 
   /**
    * @param {string} id
+   * @param {{body: string, author?: string, source?: "local" | "github", suggestedClassification?: "discussion" | "defect" | "new-scope", expectedRevision: number, actor?: string}} input
+   */
+  async addFeedback(id, input) {
+    const body = redactText(requiredText(input.body, "body"));
+    const source = input.source || "local";
+    if (!["local", "github"].includes(source)) throw new DomainError("VALIDATION_ERROR", "Invalid feedback source", 400);
+    const suggested = input.suggestedClassification;
+    if (suggested !== undefined && !["discussion", "defect", "new-scope"].includes(suggested)) {
+      throw new DomainError("VALIDATION_ERROR", "Invalid suggestedClassification", 400);
+    }
+    const actor = input.actor || "user";
+    const author = input.author ? requiredText(input.author, "author") : actor;
+    const requirement = await this.mutate(id, input.expectedRevision, (current) => {
+      const now = new Date().toISOString();
+      const nextNumber = current.feedback.reduce((highest, item) => Math.max(highest, Number(item.id.slice(3)) + 1), 1);
+      /** @type {Requirement["feedback"][number]} */
+      const item = {
+        id: `FB-${String(nextNumber).padStart(3, "0")}`,
+        body,
+        source,
+        author,
+        classification: "unclassified",
+        ...(suggested ? { suggestedClassification: suggested } : {}),
+        createdAt: now,
+      };
+      const updated = { ...current, feedback: [...current.feedback, item], revision: current.revision + 1, updatedAt: now };
+      const event = {
+        eventId: randomUUID(),
+        type: "feedback.added",
+        requirementId: id,
+        revision: updated.revision,
+        actor,
+        at: now,
+        data: item,
+      };
+      return { requirement: updated, event };
+    });
+    return { requirement, feedback: requirement.feedback[requirement.feedback.length - 1] };
+  }
+
+  /**
+   * @param {string} id
+   * @param {string} feedbackId
+   * @param {{classification: "discussion" | "defect" | "new-scope", reason?: string, targetState?: "review" | "clarified" | "planned", title?: string, problem?: string, expectedRevision: number, actor?: string, confirmed?: boolean}} input
+   */
+  async confirmFeedback(id, feedbackId, input) {
+    if (input.actor !== "user" || input.confirmed !== true) {
+      throw new DomainError("APPROVAL_REQUIRED", "Confirming feedback requires explicit user confirmation", 403);
+    }
+    if (!["discussion", "defect", "new-scope"].includes(input.classification)) {
+      throw new DomainError("VALIDATION_ERROR", "Invalid feedback classification", 400);
+    }
+    const reason = input.reason || "";
+    if (typeof reason !== "string") throw new DomainError("VALIDATION_ERROR", "reason must be a string", 400);
+    await this.init();
+    return this.withLock(async () => {
+      const current = await this.get(id);
+      const previousSource = await readFile(this.requirementPath(id), "utf8");
+      if (current.externalModified) {
+        throw new DomainError("REVISION_CONFLICT", "Requirement content changed outside the tracked revision", 409, { requirement: current });
+      }
+      if (!Number.isSafeInteger(input.expectedRevision)) throw new DomainError("VALIDATION_ERROR", "expectedRevision is required", 400);
+      if (input.expectedRevision !== current.revision) {
+        throw new DomainError("REVISION_CONFLICT", "Requirement has changed since it was read", 409, { requirement: current });
+      }
+      const target = current.feedback.find((item) => item.id === feedbackId);
+      if (!target) throw new DomainError("NOT_FOUND", `Feedback ${feedbackId} does not exist on ${id}`, 404);
+      if (target.classification !== "unclassified") {
+        throw new DomainError("FEEDBACK_ALREADY_CONFIRMED", `Feedback ${feedbackId} is already confirmed`, 409);
+      }
+      const now = new Date().toISOString();
+
+      if (input.classification === "discussion") {
+        /** @type {Requirement["feedback"][number]} */
+        const updatedFeedback = { ...target, classification: "discussion", confirmedBy: "user", confirmedAt: now, ...(reason.trim() ? { reason: reason.trim() } : {}) };
+        const updated = {
+          ...current,
+          feedback: current.feedback.map((item) => item.id === feedbackId ? updatedFeedback : item),
+          revision: current.revision + 1,
+          updatedAt: now,
+        };
+        const event = {
+          eventId: randomUUID(),
+          type: "feedback.confirmed",
+          requirementId: id,
+          revision: updated.revision,
+          actor: "user",
+          reason: reason.trim(),
+          at: now,
+          data: { feedbackId, classification: "discussion" },
+        };
+        await this.commit(updated, event, previousSource);
+        return { requirement: updated, feedback: updatedFeedback, createdRequirement: null };
+      }
+
+      if (input.classification === "defect") {
+        if (current.state !== "done") {
+          throw new DomainError("INVALID_REOPEN", "Only done requirements can be reopened by defect feedback", 409);
+        }
+        if (!reason.trim()) {
+          throw new DomainError("REASON_REQUIRED", "A reason is required when reopening a requirement", 400);
+        }
+        const targetState = input.targetState || "review";
+        if (!["review", "clarified", "planned"].includes(targetState)) {
+          throw new DomainError("VALIDATION_ERROR", "targetState must be review, clarified, or planned", 400);
+        }
+        /** @type {Requirement["feedback"][number]} */
+        const updatedFeedback = { ...target, classification: "defect", confirmedBy: "user", confirmedAt: now, reason: reason.trim() };
+        const updated = {
+          ...current,
+          state: targetState,
+          reopened: true,
+          reopenedReason: reason.trim(),
+          feedback: current.feedback.map((item) => item.id === feedbackId ? updatedFeedback : item),
+          revision: current.revision + 1,
+          updatedAt: now,
+        };
+        const events = [
+          {
+            eventId: randomUUID(),
+            type: "feedback.confirmed",
+            requirementId: id,
+            revision: updated.revision,
+            actor: "user",
+            reason: reason.trim(),
+            at: now,
+            data: { feedbackId, classification: "defect", targetState },
+          },
+          {
+            eventId: randomUUID(),
+            type: "requirement.reopened",
+            requirementId: id,
+            revision: updated.revision,
+            actor: "user",
+            reason: reason.trim(),
+            at: now,
+            data: { from: current.state, to: targetState, feedbackId },
+          },
+        ];
+        await this.commit(updated, events, previousSource);
+        return { requirement: updated, feedback: updatedFeedback, createdRequirement: null };
+      }
+
+      const newId = await this.nextId();
+      const newTitle = input.title && input.title.trim() ? requiredText(input.title, "title") : `跟进: ${current.title}`;
+      const newProblem = input.problem && input.problem.trim() ? requiredText(input.problem, "problem") : target.body;
+      /** @type {Requirement} */
+      const createdRequirement = {
+        id: newId,
+        title: newTitle,
+        problem: newProblem,
+        state: "inbox",
+        acceptanceCriteria: [],
+        nonGoals: [],
+        taskDrafts: [],
+        dependencies: [],
+        risks: [],
+        revision: 1,
+        createdAt: now,
+        updatedAt: now,
+        remote: null,
+        tasks: [],
+        labels: [],
+        blocked: false,
+        blockedReason: "",
+        verification: null,
+        evidence: [],
+        reopened: false,
+        reopenedReason: "",
+        relatedRequirements: [{ id, relation: "spawned-from", feedbackId }],
+        feedback: [],
+      };
+      const createEvent = {
+        eventId: randomUUID(),
+        type: "requirement.created",
+        requirementId: newId,
+        revision: 1,
+        actor: "user",
+        reason: reason.trim(),
+        at: now,
+        data: { title: newTitle, problem: newProblem, spawnedFrom: id, feedbackId },
+      };
+      await this.commit(createdRequirement, createEvent, null);
+
+      /** @type {Requirement["feedback"][number]} */
+      const updatedFeedback = {
+        ...target,
+        classification: "new-scope",
+        confirmedBy: "user",
+        confirmedAt: now,
+        ...(reason.trim() ? { reason: reason.trim() } : {}),
+        relatedRequirementId: newId,
+      };
+      const updated = {
+        ...current,
+        relatedRequirements: [...current.relatedRequirements, { id: newId, relation: /** @type {const} */ ("follow-up"), feedbackId }],
+        feedback: current.feedback.map((item) => item.id === feedbackId ? updatedFeedback : item),
+        revision: current.revision + 1,
+        updatedAt: now,
+      };
+      const events = [
+        {
+          eventId: randomUUID(),
+          type: "feedback.confirmed",
+          requirementId: id,
+          revision: updated.revision,
+          actor: "user",
+          reason: reason.trim(),
+          at: now,
+          data: { feedbackId, classification: "new-scope", relatedRequirementId: newId },
+        },
+        {
+          eventId: randomUUID(),
+          type: "requirement.linked",
+          requirementId: id,
+          revision: updated.revision,
+          actor: "user",
+          reason: reason.trim(),
+          at: now,
+          data: { relatedRequirementId: newId, relation: "follow-up", feedbackId },
+        },
+      ];
+      try {
+        await this.commit(updated, events, previousSource);
+      } catch (error) {
+        await Promise.allSettled([
+          rm(this.requirementPath(newId), { force: true }),
+          rm(this.eventsPath(newId), { force: true }),
+        ]);
+        throw error;
+      }
+      return { requirement: updated, feedback: updatedFeedback, createdRequirement };
+    });
+  }
+
+  /**
+   * @param {string} id
    * @param {{blocked: boolean, expectedRevision: number, actor?: string, reason?: string}} input
    */
   async setBlocked(id, input) {
@@ -562,7 +811,13 @@ export class RequirementStore {
       const reason = input.reason || "";
       const now = new Date().toISOString();
       const actor = input.actor || "user";
-      const requirement = { ...current, state: input.to, revision: current.revision + 1, updatedAt: now };
+      const requirement = {
+        ...current,
+        state: input.to,
+        ...(input.to === "done" ? { reopened: false, reopenedReason: "" } : {}),
+        revision: current.revision + 1,
+        updatedAt: now,
+      };
       const event = {
         eventId: randomUUID(),
         type: "requirement.transitioned",
@@ -653,7 +908,7 @@ export class RequirementStore {
 
   /**
    * @param {Requirement} requirement
-   * @param {{requirementId: string} & Record<string, unknown>} event
+   * @param {({requirementId: string} & Record<string, unknown>) | ({requirementId: string} & Record<string, unknown>)[]} event
    * @param {string | null} previousRequirement
    */
   async commit(requirement, event, previousRequirement) {
@@ -669,9 +924,10 @@ export class RequirementStore {
       eventsExisted = false;
     }
 
+    const eventLines = (Array.isArray(event) ? event : [event]).map((item) => `${JSON.stringify(item)}\n`).join("");
     try {
       await this.writeAtomic(requirementPath, serializeRequirement(requirement));
-      await this.writeAtomic(eventsPath, `${previousEvents}${JSON.stringify(event)}\n`);
+      await this.writeAtomic(eventsPath, `${previousEvents}${eventLines}`);
     } catch (error) {
       try {
         if (previousRequirement === null) await rm(requirementPath, { force: true });
@@ -740,6 +996,10 @@ function serializeRequirement(requirement) {
     `blockedReason: ${JSON.stringify(requirement.blockedReason)}`,
     `verification: ${JSON.stringify(requirement.verification)}`,
     `evidence: ${JSON.stringify(requirement.evidence)}`,
+    `reopened: ${requirement.reopened}`,
+    `reopenedReason: ${JSON.stringify(requirement.reopenedReason)}`,
+    `relatedRequirements: ${JSON.stringify(requirement.relatedRequirements)}`,
+    `feedback: ${JSON.stringify(requirement.feedback)}`,
     `remote: ${JSON.stringify(requirement.remote)}`,
     `revision: ${requirement.revision}`,
     `createdAt: ${JSON.stringify(requirement.createdAt)}`,
@@ -810,8 +1070,23 @@ export function parseRequirement(source, expectedId) {
     const blockedReason = fields.blockedReason === undefined ? "" : JSON.parse(fields.blockedReason);
     const verification = fields.verification === undefined ? null : parseVerification(fields.verification);
     const evidence = parseEvidence(fields.evidence);
+    const reopened = fields.reopened === undefined ? false : fields.reopened === "true" ? true : fields.reopened === "false" ? false : null;
+    const reopenedReason = fields.reopenedReason === undefined ? "" : JSON.parse(fields.reopenedReason);
+    const relatedRequirements = fields.relatedRequirements === undefined ? [] : JSON.parse(fields.relatedRequirements);
+    const feedback = fields.feedback === undefined ? [] : JSON.parse(fields.feedback);
     const remote = fields.remote === undefined ? null : parseRemote(JSON.parse(fields.remote));
-    if (id !== expectedId || !isRequirementState(state) || !Number.isSafeInteger(revision) || revision < 1 || typeof blocked !== "boolean" || typeof blockedReason !== "string") {
+    if (
+      id !== expectedId ||
+      !isRequirementState(state) ||
+      !Number.isSafeInteger(revision) ||
+      revision < 1 ||
+      typeof blocked !== "boolean" ||
+      typeof blockedReason !== "string" ||
+      typeof reopened !== "boolean" ||
+      typeof reopenedReason !== "string" ||
+      !Array.isArray(relatedRequirements) ||
+      !Array.isArray(feedback)
+    ) {
       throw new Error("Invalid requirement fields");
     }
     return {
@@ -830,6 +1105,10 @@ export function parseRequirement(source, expectedId) {
       blockedReason,
       verification,
       evidence,
+      reopened,
+      reopenedReason,
+      relatedRequirements,
+      feedback,
       revision,
       createdAt: requiredText(createdAt, "createdAt"),
       updatedAt: requiredText(updatedAt, "updatedAt"),

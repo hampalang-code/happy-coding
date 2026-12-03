@@ -155,6 +155,26 @@
           <p class="ready-status" id="ready-missing" role="status" hidden></p>
           <div class="transition-actions" id="transition-actions"></div>
         </section>
+        <section class="tasks-section" aria-labelledby="feedback-heading">
+          <div class="section-heading">
+            <h3 id="feedback-heading">反馈与重开</h3>
+          </div>
+          <p class="ready-status" id="reopened-banner" role="status" hidden></p>
+          <div class="related-list" id="related-list"></div>
+          <div class="feedback-list" id="feedback-list"></div>
+          <form class="task-add-form" id="feedback-add-form">
+            <label for="feedback-body">反馈内容</label>
+            <input id="feedback-body" required autocomplete="off" placeholder="记录用户反馈或回归问题">
+            <label for="feedback-suggest">建议分类（可选）</label>
+            <select id="feedback-suggest">
+              <option value="">不预设</option>
+              <option value="discussion">普通讨论</option>
+              <option value="defect">缺陷/未满足验收</option>
+              <option value="new-scope">新范围</option>
+            </select>
+            <button class="button secondary" type="submit">添加反馈</button>
+          </form>
+        </section>
         <form class="edit-form" id="edit-form" aria-label="编辑需求" hidden>
           <div class="form-heading"><h3>修订本地事实</h3><span>保存后修订号递增</span></div>
           <label for="edit-title">需求标题</label>
@@ -329,6 +349,32 @@
     <h2 id="done-title">确认需求完成</h2>
     <p class="dialog-intro" id="done-summary">只有全部任务完成、没有阻塞且每条验收标准都有有效证据，才能进入 done。</p>
     <div class="form-actions"><button class="button secondary" id="cancel-done" type="button">返回验证</button><button class="button primary" id="confirm-done" type="button">确认 done</button></div>
+  </dialog>
+
+  <dialog class="create-dialog" id="feedback-dialog" aria-labelledby="feedback-dialog-title">
+    <p class="section-kicker">FEEDBACK CLASSIFICATION</p>
+    <h2 id="feedback-dialog-title">确认反馈分类</h2>
+    <p class="dialog-intro">普通讨论仅追加记录；缺陷将清除 done 并重开需求；新范围将创建独立的关联 inbox 需求。</p>
+    <label for="feedback-classification">分类</label>
+    <select id="feedback-classification">
+      <option value="discussion">普通讨论（不改状态）</option>
+      <option value="defect">缺陷 / 未满足验收（重开）</option>
+      <option value="new-scope">新范围（创建关联 inbox 需求）</option>
+    </select>
+    <label for="feedback-target-state">缺陷回流状态</label>
+    <select id="feedback-target-state">
+      <option value="review">review（默认）</option>
+      <option value="clarified">clarified（重新澄清）</option>
+      <option value="planned">planned（重新计划）</option>
+    </select>
+    <label for="feedback-new-title">新需求标题（新范围可选）</label>
+    <input id="feedback-new-title" autocomplete="off" placeholder="留空默认使用跟进标题">
+    <label for="feedback-reason">确认原因</label>
+    <textarea id="feedback-reason" rows="3" placeholder="缺陷重开必须填写原因"></textarea>
+    <div class="form-actions">
+      <button class="button secondary" id="cancel-feedback" type="button">取消</button>
+      <button class="button primary" id="confirm-feedback" type="button">确认分类</button>
+    </div>
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

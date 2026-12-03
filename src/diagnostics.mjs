@@ -60,6 +60,9 @@ export async function analyzeRequirements(cwd) {
       if (requirement.externalModified) {
         diagnostics.push(issue("EXTERNAL_MODIFIED", `${expectedId} content changed without a matching content hash`, path));
       }
+      if (requirement.reopened && requirement.state === "done") {
+        diagnostics.push(issue("INVALID_REOPENED_DONE", `${expectedId} cannot be reopened and done at the same time`, path));
+      }
     } catch (error) {
       diagnostics.push(issue(error instanceof DomainError ? error.code : "INVALID_MARKDOWN", error instanceof Error ? error.message : String(error), path));
     }
@@ -77,6 +80,11 @@ export async function analyzeRequirements(cwd) {
         if (!knownIds.has(reference)) {
           diagnostics.push(issue("BROKEN_DEPENDENCY", `${requirement.id} depends on missing ${reference}`, `.requirements/requirements/${requirement.id}.md`));
         }
+      }
+    }
+    for (const link of requirement.relatedRequirements || []) {
+      if (!knownIds.has(link.id)) {
+        diagnostics.push(issue("BROKEN_LINK", `${requirement.id} links to missing ${link.id}`, `.requirements/requirements/${requirement.id}.md`));
       }
     }
   }

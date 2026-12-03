@@ -69,3 +69,34 @@ export async function createReviewRequirement(url, criteria = ["AC-001"]) {
   });
   return { id, revision: revision + 3 };
 }
+
+export async function createDoneRequirement(url) {
+  let { id, revision } = await createReviewRequirement(url);
+  const tested = await api(url, `/api/requirements/${id}/tests`, {
+    method: "POST",
+    body: JSON.stringify({
+      command: process.execPath,
+      args: ["--eval", "console.log('ok')"],
+      criteria: ["AC-001"],
+      expectedRevision: revision,
+      actor: "agent",
+    }),
+  });
+  revision = tested.body.requirement.revision;
+  const doneTask = await api(url, `/api/requirements/${id}/tasks/T-002`, {
+    method: "PATCH",
+    body: JSON.stringify({ state: "done", expectedRevision: revision, actor: "agent" }),
+  });
+  revision = doneTask.body.requirement.revision;
+  const verifying = await api(url, `/api/requirements/${id}/transitions`, {
+    method: "POST",
+    body: JSON.stringify({ to: "verifying", expectedRevision: revision, actor: "agent" }),
+  });
+  revision = verifying.body.requirement.revision;
+  const done = await api(url, `/api/requirements/${id}/transitions`, {
+    method: "POST",
+    body: JSON.stringify({ to: "done", expectedRevision: revision, actor: "user", confirmed: true, reason: "验收全部通过" }),
+  });
+  return { id, revision: done.body.requirement.revision };
+}
+
