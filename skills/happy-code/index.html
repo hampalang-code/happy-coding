@@ -59,6 +59,18 @@
     .task-row select { background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font-size: 12px; }
     .task-add { display: flex; gap: 8px; margin-top: 10px; }
     .task-add input { flex: 1; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); }
+    .grill-list { display: flex; flex-direction: column; gap: 12px; }
+    .q-card { padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); display: flex; flex-direction: column; gap: 10px; }
+    .q-card.answered { opacity: 0.85; border-color: var(--ok); }
+    .q-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .q-title { font-weight: 600; font-size: 14px; }
+    .q-body { margin: 0; color: var(--muted); font-size: 13px; white-space: pre-wrap; }
+    .q-options { display: flex; flex-direction: column; gap: 6px; }
+    .q-opt { text-align: left; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .q-opt.selected { border-color: var(--accent); background: var(--accent-soft); }
+    .q-rec { font-size: 11px; color: var(--ok); border: 1px solid var(--ok); padding: 1px 6px; border-radius: 999px; flex: 0 0 auto; }
+    .q-why { font-size: 12px; color: var(--muted); margin: 0; }
+    .q-note { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); font-size: 13px; }
     .composer { padding: 12px 16px; border-top: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; gap: 8px; }
     .composer textarea { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); resize: vertical; }
     .composer-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
@@ -114,6 +126,7 @@
           <span class="req-stage" id="detail-stage"></span>
         </div>
         <div class="tabs" role="tablist">
+          <button class="tab" type="button" role="tab" data-tab="grill" aria-selected="false">0. 访谈</button>
           <button class="tab" type="button" role="tab" data-tab="requirement" aria-selected="true">1. 需求</button>
           <button class="tab" type="button" role="tab" data-tab="design" aria-selected="false">2. 设计</button>
           <button class="tab" type="button" role="tab" data-tab="plan" aria-selected="false">3. 计划</button>
@@ -121,6 +134,7 @@
         </div>
         <div class="pane-body" id="center-body">
           <div class="empty" id="center-empty">在左侧新建或选择一条需求开始协作。</div>
+          <div class="grill-list" id="grill-view" hidden></div>
           <textarea class="doc-editor" id="doc-editor" hidden placeholder="在此编辑 Markdown 内容…"></textarea>
           <div id="tasks-view" hidden>
             <div class="task-list" id="task-list"></div>
@@ -160,10 +174,11 @@
     const state = {
       data: { project: "project", agent: { status: "idle", message: "", handled: 0 }, activeId: null, requirements: [] },
       selectedId: null,
-      activeTab: "requirement",
+      activeTab: "grill",
       dirtyDoc: false,
       localTasks: [],
       dirtyTasks: false,
+      stagedAnswers: {},
     };
 
     const $ = (id) => document.getElementById(id);
@@ -214,7 +229,7 @@
           state.selectedId = req.id;
           state.dirtyDoc = false;
           state.dirtyTasks = false;
-          state.activeTab = ["requirement", "design", "plan", "tasks"].includes(req.stage) ? req.stage : "requirement";
+          state.activeTab = ["grill", "requirement", "design", "plan", "tasks"].includes(req.stage) ? req.stage : "requirement";
           render();
         });
         const top = document.createElement("div");
@@ -268,18 +283,98 @@
         btn.setAttribute("aria-selected", String(btn.dataset.tab === state.activeTab));
       }
       $("center-empty").hidden = Boolean(req);
-      $("doc-editor").hidden = !req || state.activeTab === "tasks";
+      $("grill-view").hidden = !req || state.activeTab !== "grill";
+      $("doc-editor").hidden = !req || state.activeTab === "tasks" || state.activeTab === "grill";
       $("tasks-view").hidden = !req || state.activeTab !== "tasks";
       $("detail-title").textContent = req ? req.title : "请选择或新建一条需求";
       $("detail-stage").textContent = req ? `当前阶段：${req.stage}` : "";
       if (!req) return;
 
-      if (state.activeTab !== "tasks" && !state.dirtyDoc) {
+      if (state.activeTab === "grill") {
+        renderGrill(req);
+      } else if (state.activeTab !== "tasks" && !state.dirtyDoc) {
         $("doc-editor").value = req[state.activeTab] || "";
       }
       if (state.activeTab === "tasks") {
         if (!state.dirtyTasks) state.localTasks = structuredClone(req.tasks || []);
         renderTasks();
+      }
+    }
+
+    function renderGrill(req) {
+      const container = $("grill-view");
+      container.replaceChildren();
+      const questions = req.questions || [];
+      if (questions.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.textContent = "等待 Agent 提出访谈问题，或直接切到 1. 需求编写。";
+        container.append(empty);
+        return;
+      }
+      for (const q of questions) {
+        const staged = state.stagedAnswers[q.id] || q.answer || {};
+        const card = document.createElement("article");
+        card.className = "q-card" + (q.status === "answered" ? " answered" : "");
+        card.dataset.questionId = q.id;
+        const head = document.createElement("div");
+        head.className = "q-head";
+        const title = document.createElement("span");
+        title.className = "q-title";
+        title.textContent = `${q.id.toUpperCase()} · ${q.title}`;
+        const status = document.createElement("span");
+        status.className = "req-stage";
+        status.textContent = q.status === "answered" ? "已确认" : "待回答";
+        head.append(title, status);
+        card.append(head);
+        if (q.body) {
+          const body = document.createElement("p");
+          body.className = "q-body";
+          body.textContent = q.body;
+          card.append(body);
+        }
+        if (Array.isArray(q.options) && q.options.length > 0) {
+          const opts = document.createElement("div");
+          opts.className = "q-options";
+          for (const opt of q.options) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "q-opt" + (staged.option === opt.k ? " selected" : "");
+            btn.dataset.qOption = `${q.id}:${opt.k}`;
+            const label = document.createElement("span");
+            label.textContent = `${opt.k}. ${opt.text}`;
+            btn.append(label);
+            if (q.rec?.option === opt.k) {
+              const rec = document.createElement("span");
+              rec.className = "q-rec";
+              rec.textContent = "推荐";
+              btn.append(rec);
+            }
+            btn.addEventListener("click", () => {
+              state.stagedAnswers[q.id] = { ...(state.stagedAnswers[q.id] || {}), option: opt.k };
+              renderGrill(req);
+            });
+            opts.append(btn);
+          }
+          card.append(opts);
+        }
+        if (q.rec?.why) {
+          const why = document.createElement("p");
+          why.className = "q-why";
+          why.textContent = `推荐理由：${q.rec.why}`;
+          card.append(why);
+        }
+        const note = document.createElement("input");
+        note.type = "text";
+        note.className = "q-note";
+        note.dataset.qNote = q.id;
+        note.placeholder = "补充说明或自定义回答（可选）…";
+        note.value = staged.text || "";
+        note.addEventListener("input", () => {
+          state.stagedAnswers[q.id] = { ...(state.stagedAnswers[q.id] || {}), text: note.value };
+        });
+        card.append(note);
+        container.append(card);
       }
     }
 
@@ -404,6 +499,16 @@
       const req = currentReq();
       if (!req) return showToast("请先选择一条需求");
       const text = $("reply-input").value.trim();
+      if (state.activeTab === "grill") {
+        const answers = Object.entries(state.stagedAnswers).map(([qid, ans]) => ({ id: qid, ...ans }));
+        const eventKind = kind === "stage.approve" ? "grill.finish" : "grill.send";
+        await postEvent({ kind: eventKind, id: req.id, stage: "grill", answers, text });
+        req.thread = [...(req.thread || []), { who: "user", stage: "grill", action: eventKind, text: text || `已提交 ${answers.length} 题访谈回答` }];
+        state.stagedAnswers = {};
+        $("reply-input").value = "";
+        render();
+        return showToast(eventKind === "grill.finish" ? "已结束访谈，Agent 正在生成需求" : "访谈回答已发送给 Agent");
+      }
       const payload = {
         kind,
         id: req.id,

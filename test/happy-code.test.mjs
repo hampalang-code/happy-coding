@@ -48,7 +48,20 @@ test("三栏极简工作台支持项目级数据、左栏增删改、中栏四�
         {
           id: "req-1",
           title: "每日习惯打卡",
-          stage: "requirement",
+          stage: "grill",
+          questions: [
+            {
+              id: "q1",
+              round: 1,
+              title: "首版聚焦哪个核心模块？",
+              body: "选择最优先落地的场景。",
+              options: [
+                { k: "A", text: "每日习惯打卡 + 复盘" },
+                { k: "B", text: "长期知识库管理" },
+              ],
+              rec: { option: "A", why: "每日反馈闭环最快。" },
+            },
+          ],
           requirement: "## 目标\n每天记录习惯完成情况",
           design: "## 设计\n本地 JSON 存储",
           plan: "## 计划\n1. 页面\n2. 存储",
@@ -78,23 +91,23 @@ test("三栏极简工作台支持项目级数据、左栏增删改、中栏四�
     await page.click("#toggle-theme");
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "light");
 
-    await page.click('[data-tab="tasks"]');
-    await page.fill("#task-new-title", "补充复盘统计");
-    await page.click("#task-add-form button[type='submit']");
-    assert.equal(await page.locator(".task-row").count(), 2);
-
-    await page.click('[data-tab="requirement"]');
-    await page.fill("#doc-editor", "## 目标\n每天记录习惯打卡与每周复盘");
-    await page.fill("#reply-input", "需求通过，进入设计阶段");
+    await page.click('[data-tab="grill"]');
+    await page.click('[data-q-option="q1:A"]');
+    await page.fill('[data-q-note="q1"]', "加上每周复盘");
     await page.click("#approve-stage");
 
     const code = await new Promise((resolve) => waitProc.once("close", resolve));
     assert.equal(code, 0);
     const result = JSON.parse(waitOut);
-    assert.equal(result.latest.kind, "stage.approve");
+    assert.equal(result.latest.kind, "grill.finish");
     assert.equal(result.latest.id, "req-1");
-    assert.equal(result.latest.text, "需求通过，进入设计阶段");
-    assert.match(result.latest.content, /每周复盘/);
+    assert.equal(result.latest.answers[0].option, "A");
+    assert.equal(result.latest.answers[0].text, "加上每周复盘");
+
+    await page.click('[data-tab="tasks"]');
+    await page.fill("#task-new-title", "补充复盘统计");
+    await page.click("#task-add-form button[type='submit']");
+    assert.equal(await page.locator(".task-row").count(), 2);
   } finally {
     if (browser) await browser.close();
     if (waitProc) waitProc.kill("SIGKILL");

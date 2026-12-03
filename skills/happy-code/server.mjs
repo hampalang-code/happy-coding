@@ -11,9 +11,10 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const htmlPath = join(__dirname, "index.html");
 
 /**
+ * @typedef {{id: string, round?: number, title: string, body?: string, options?: {k: string, text: string}[], rec?: {option: string, why?: string}, status?: "open" | "answered", answer?: {option?: string, text?: string}}} GrillQuestion
  * @typedef {{id: string, title: string, status: "todo" | "doing" | "done", note?: string}} TaskItem
  * @typedef {{id?: string, who: "user" | "agent", stage?: string, action?: string, text: string, at?: string}} ThreadItem
- * @typedef {{id: string, title: string, stage: "requirement" | "design" | "plan" | "tasks" | "done", requirement: string, design: string, plan: string, tasks: TaskItem[], thread: ThreadItem[], updatedAt: string}} RequirementItem
+ * @typedef {{id: string, title: string, stage: "grill" | "requirement" | "design" | "plan" | "tasks" | "done", questions: GrillQuestion[], requirement: string, design: string, plan: string, tasks: TaskItem[], thread: ThreadItem[], updatedAt: string}} RequirementItem
  * @typedef {{project: string, agent: {status: "idle" | "working" | "waiting", message: string, handled: number, since: string}, activeId: string | null, requirements: RequirementItem[]}} State
  */
 
@@ -107,7 +108,8 @@ function applyPatch(state, patch) {
         const created = {
           id: item.id,
           title: item.title.trim(),
-          stage: item.stage || "requirement",
+          stage: item.stage || "grill",
+          questions: Array.isArray(item.questions) ? item.questions : [],
           requirement: typeof item.requirement === "string" ? item.requirement : "",
           design: typeof item.design === "string" ? item.design : "",
           plan: typeof item.plan === "string" ? item.plan : "",
@@ -122,10 +124,20 @@ function applyPatch(state, patch) {
         const appended = Array.isArray(item.thread)
           ? item.thread.map((/** @type {ThreadItem} */ m) => ({ ...m, at: m.at || now }))
           : [];
+        const questions = [...(cur.questions || [])];
+        if (Array.isArray(item.questions)) {
+          for (const q of item.questions) {
+            if (!q || typeof q.id !== "string") continue;
+            const qi = questions.findIndex((existing) => existing.id === q.id);
+            if (qi === -1) questions.push({ status: "open", ...q });
+            else questions[qi] = { ...questions[qi], ...q };
+          }
+        }
         next.requirements[idx] = {
           ...cur,
           ...(item.title !== undefined ? { title: String(item.title).trim() } : {}),
           ...(item.stage !== undefined ? { stage: item.stage } : {}),
+          questions,
           ...(item.requirement !== undefined ? { requirement: String(item.requirement) } : {}),
           ...(item.design !== undefined ? { design: String(item.design) } : {}),
           ...(item.plan !== undefined ? { plan: String(item.plan) } : {}),
