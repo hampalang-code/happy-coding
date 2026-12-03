@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { appendFile, copyFile, mkdtemp, rm } from "node:fs/promises";
+import { appendFile, copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -65,7 +65,12 @@ test("三栏工作台：多轮访谈用单一主按钮逐轮发送、收敛后�
           requirement: "## 目标\n每天记录 **习惯打卡** 与 `复盘` <script>window.__xss=1</script>\n\n| 模块 | 状态 |\n| --- | --- |\n| 打卡 | **完成** |\n| 复盘 | `计划中` |",
           design: "## 设计\n本地 JSON 存储",
           plan: "## 计划\n1. 页面\n2. 存储",
-          tasks: [{ id: "t-1", title: "搭建列表", status: "doing" }],
+          tasks: [
+            { id: "t-1", title: "搭建列表", status: "doing", seam: "列表接口", tdd: "red" },
+            { id: "t-2", title: "本地存储", status: "done", seam: "存储接口", tdd: "green" },
+            { id: "t-3", title: "首页样式", status: "done", tdd: "not-applicable", tddReason: "纯样式调整" },
+          ],
+          suite: { command: "npm test", passed: 12, failed: 0 },
           thread: [{ who: "agent", stage: "requirement", text: "初版需求已写好，请审阅。" }],
         },
       ],
@@ -182,10 +187,16 @@ test("三栏工作台：多轮访谈用单一主按钮逐轮发送、收敛后�
     assert.equal(round3.handledThrough, 3);
     await page.waitForFunction(() => document.querySelectorAll("#thread-list .msg.user").length === 3);
 
+    // 任务面板：每个任务显示测试缝与 TDD 状态，顶部显示完整测试结果
     await page.click('[data-tab="tasks"]');
+    assert.equal(await page.locator('[data-tdd="red"]').count(), 1);
+    assert.equal(await page.locator('[data-tdd="green"]').count(), 1);
+    assert.equal(await page.locator('[data-tdd="not-applicable"]').count(), 1);
+    assert.match(await page.locator('[data-task-id="t-1"] .task-meta').textContent(), /测试缝：列表接口/);
+    assert.equal(await page.locator("#tasks-suite").textContent(), "完整测试（npm test）：12 通过 / 0 失败");
     await page.fill("#task-new-title", "补充复盘统计");
     await page.click("#task-add-form button[type='submit']");
-    assert.equal(await page.locator(".task-row").count(), 2);
+    assert.equal(await page.locator(".task-row").count(), 4);
     // 任务面板用自己的按钮把清单同步给 Agent
     await runPatch(cwd, { agent: { handled: round3.handledThrough } });
     const tasksDone = startWait();
@@ -193,7 +204,15 @@ test("三栏工作台：多轮访谈用单一主按钮逐轮发送、收敛后�
     const tasksSent = await tasksDone;
     assert.equal(tasksSent.latest.kind, "stage.send");
     assert.equal(tasksSent.latest.stage, "tasks");
-    assert.equal(tasksSent.latest.tasks.length, 2);
+    assert.equal(tasksSent.latest.tasks.length, 4);
+
+    // “不适用”可以在页面上被否决
+    await runPatch(cwd, { agent: { handled: tasksSent.handledThrough } });
+    const vetoDone = startWait();
+    await page.click('[data-veto-task="t-3"]');
+    const vetoed = await vetoDone;
+    assert.equal(vetoed.latest.kind, "task.veto");
+    assert.equal(vetoed.latest.taskId, "t-3");
 
     // 切到 1. 需求：默认展示 Markdown 渲染预览且防 XSS，点编辑切到文本框
     await page.click('[data-tab="requirement"]');
@@ -206,7 +225,7 @@ test("三栏工作台：多轮访谈用单一主按钮逐轮发送、收敛后�
     await page.click("#toggle-edit-mode");
     assert.equal(await page.locator("#doc-editor").isVisible(), true);
     // 文档面板用自己的按钮批准当前阶段
-    await runPatch(cwd, { agent: { handled: tasksSent.handledThrough } });
+    await runPatch(cwd, { agent: { handled: vetoed.handledThrough } });
     const approveDone = startWait();
     await page.click("#doc-approve");
     const approved = await approveDone;
@@ -218,6 +237,49 @@ test("三栏工作台：多轮访谈用单一主按钮逐轮发送、收敛后�
     if (browser) await browser.close();
     if (waitProc) waitProc.kill("SIGKILL");
     if (server) server.stop();
+    await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("任务只有在测试通过，或写明原因的“不适用”后才能标记已完成；被拒绝的 patch 不落盘", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "happy-code-gate-"));
+  const stateFile = join(cwd, ".happy-code", "state.json");
+  const task = { id: "T-001", title: "结算接口", status: "done" };
+  try {
+    await assert.rejects(
+      runPatch(cwd, { requirements: [{ id: "req-1", title: "门禁", tasks: [task] }] }),
+      /T-001 is done but its tests have not passed/,
+    );
+    await assert.rejects(readFile(stateFile, "utf8"));
+
+    await assert.rejects(
+      runPatch(cwd, { requirements: [{ id: "req-1", title: "门禁", tasks: [{ ...task, tdd: "not-applicable" }] }] }),
+      /T-001: tddReason is required/,
+    );
+
+    const accepted = await runPatch(cwd, {
+      requirements: [{
+        id: "req-1",
+        title: "门禁",
+        tasks: [
+          { ...task, tdd: "green", seam: "结算" },
+          { id: "T-002", title: "样式", status: "done", tdd: "not-applicable", tddReason: "纯样式调整" },
+          { id: "T-003", title: "导出", status: "doing", tdd: "red" },
+        ],
+        suite: { command: "npm test", passed: 3, failed: 0 },
+      }],
+    });
+    assert.equal(accepted.ok, true);
+
+    // 之后同样受约束：把已完成的任务改回红会被拒绝，已保存的数据原样保留
+    await assert.rejects(
+      runPatch(cwd, { requirements: [{ id: "req-1", tasks: [{ id: "T-001", title: "结算接口", status: "done", tdd: "red" }] }] }),
+      /T-001 is done/,
+    );
+    const saved = JSON.parse(await readFile(stateFile, "utf8"));
+    assert.equal(saved.requirements[0].tasks.length, 3);
+    assert.equal(saved.requirements[0].suite.failed, 0);
+  } finally {
     await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

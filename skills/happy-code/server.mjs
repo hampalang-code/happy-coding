@@ -12,9 +12,10 @@ const htmlPath = join(__dirname, "index.html");
 
 /**
  * @typedef {{id: string, round?: number, title: string, body?: string, options?: {k: string, text: string}[], rec?: {option: string, why?: string}, status?: "open" | "answered", answer?: {option?: string, text?: string}}} GrillQuestion
- * @typedef {{id: string, title: string, status: "todo" | "doing" | "done", note?: string}} TaskItem
+ * @typedef {{id: string, title: string, status: "todo" | "doing" | "done", note?: string, seam?: string, tdd?: "red" | "green" | "not-applicable", tddReason?: string}} TaskItem
+ * @typedef {{command: string, passed: number, failed: number, at: string}} SuiteResult
  * @typedef {{id?: string, who: "user" | "agent", stage?: string, action?: string, text: string, at?: string}} ThreadItem
- * @typedef {{id: string, title: string, stage: "grill" | "requirement" | "design" | "plan" | "tasks" | "done", grillReady?: boolean, questions: GrillQuestion[], requirement: string, design: string, plan: string, tasks: TaskItem[], thread: ThreadItem[], updatedAt: string}} RequirementItem
+ * @typedef {{id: string, title: string, stage: "grill" | "requirement" | "design" | "plan" | "tasks" | "done", grillReady?: boolean, questions: GrillQuestion[], requirement: string, design: string, plan: string, tasks: TaskItem[], suite?: SuiteResult, thread: ThreadItem[], updatedAt: string}} RequirementItem
  * @typedef {{project: string, agent: {status: "idle" | "working" | "waiting", message: string, handled: number, since: string}, activeId: string | null, requirements: RequirementItem[]}} State
  */
 
@@ -104,6 +105,8 @@ function applyPatch(state, patch) {
         if (typeof item.title !== "string" || !item.title.trim()) {
           throw new Error(`New requirement ${item.id} requires title`);
         }
+        const tasks = Array.isArray(item.tasks) ? item.tasks : [];
+        assertTasksAllowed(tasks);
         /** @type {RequirementItem} */
         const created = {
           id: item.id,
@@ -114,7 +117,8 @@ function applyPatch(state, patch) {
           requirement: typeof item.requirement === "string" ? item.requirement : "",
           design: typeof item.design === "string" ? item.design : "",
           plan: typeof item.plan === "string" ? item.plan : "",
-          tasks: Array.isArray(item.tasks) ? item.tasks : [],
+          tasks,
+          ...suiteField(item.suite, now),
           thread: Array.isArray(item.thread) ? item.thread.map((/** @type {ThreadItem} */ m) => ({ ...m, at: m.at || now })) : [],
           updatedAt: now,
         };
@@ -134,6 +138,8 @@ function applyPatch(state, patch) {
             else questions[qi] = { ...questions[qi], ...q };
           }
         }
+        const tasks = Array.isArray(item.tasks) ? item.tasks : cur.tasks;
+        assertTasksAllowed(tasks);
         next.requirements[idx] = {
           ...cur,
           ...(item.title !== undefined ? { title: String(item.title).trim() } : {}),
@@ -143,7 +149,8 @@ function applyPatch(state, patch) {
           ...(item.requirement !== undefined ? { requirement: String(item.requirement) } : {}),
           ...(item.design !== undefined ? { design: String(item.design) } : {}),
           ...(item.plan !== undefined ? { plan: String(item.plan) } : {}),
-          ...(Array.isArray(item.tasks) ? { tasks: item.tasks } : {}),
+          tasks,
+          ...(item.suite === null ? { suite: undefined } : suiteField(item.suite, now)),
           thread: [...cur.thread, ...appended],
           updatedAt: now,
         };
@@ -151,6 +158,33 @@ function applyPatch(state, patch) {
     }
   }
   return next;
+}
+
+/**
+ * A task is done only once its tests pass, or it is explicitly exempt with a reason.
+ * Throwing here rejects the whole patch, so a rejected task never reaches state.json.
+ * @param {TaskItem[]} tasks */
+function assertTasksAllowed(tasks) {
+  for (const task of tasks) {
+    if (task.tdd !== undefined && !["red", "green", "not-applicable"].includes(task.tdd)) {
+      throw new Error(`Task ${task.id}: tdd must be "red", "green" or "not-applicable"`);
+    }
+    if (task.tdd === "not-applicable" && !(typeof task.tddReason === "string" && task.tddReason.trim())) {
+      throw new Error(`Task ${task.id}: tddReason is required when tdd is "not-applicable"`);
+    }
+    if (task.status === "done" && task.tdd !== "green" && task.tdd !== "not-applicable") {
+      throw new Error(`Task ${task.id} is done but its tests have not passed: set tdd to "green", or to "not-applicable" with a tddReason`);
+    }
+  }
+}
+
+/** @param {any} value @param {string} now @returns {Record<string, unknown>} */
+function suiteField(value, now) {
+  if (value === undefined || value === null) return {};
+  if (!value || typeof value !== "object" || typeof value.command !== "string" || !Number.isSafeInteger(value.passed) || !Number.isSafeInteger(value.failed)) {
+    throw new Error("suite needs a command and integer passed and failed counts");
+  }
+  return { suite: { command: value.command, passed: value.passed, failed: value.failed, at: typeof value.at === "string" ? value.at : now } };
 }
 
 /**
