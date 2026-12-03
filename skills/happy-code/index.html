@@ -30,6 +30,9 @@
     .btn.ok { background: var(--ok); border-color: var(--ok); color: #fff; font-weight: 600; }
     .btn.icon { padding: 4px 8px; font-size: 12px; }
     .btn.danger:hover { border-color: var(--danger); color: var(--danger); }
+    .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+    .btn.ghost:hover { border-color: var(--border); color: var(--fg); }
+    .round-divider { margin: 6px 0 0; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.06em; }
 
     .grid { display: grid; grid-template-columns: 270px minmax(0, 1fr) 330px; min-height: 0; }
     .pane { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--panel); }
@@ -161,8 +164,8 @@
           <div class="composer">
             <textarea id="grill-note" rows="2" placeholder="对本轮访谈的整体补充说明（可选）…"></textarea>
             <div class="composer-actions">
-              <button class="btn" id="grill-send" type="button">发送本轮回答给 Agent</button>
-              <button class="btn ok" id="grill-finish" type="button">结束访谈并生成需求</button>
+              <button class="btn ghost" id="grill-finish" type="button">提前生成需求</button>
+              <button class="btn primary" id="grill-send" type="button">发送本轮回答给 Agent</button>
             </div>
           </div>
         </div>
@@ -236,6 +239,7 @@
       localTasks: [],
       dirtyTasks: false,
       stagedAnswers: {},
+      sentAnswers: {},
       lastStateJson: "",
     };
 
@@ -348,6 +352,8 @@
           state.selectedId = req.id;
           state.dirtyDoc = false;
           state.dirtyTasks = false;
+          state.stagedAnswers = {};
+          state.sentAnswers = {};
           state.activeTab = ["grill", "requirement", "design", "plan", "tasks"].includes(req.stage) ? req.stage : "requirement";
           render();
         });
@@ -411,9 +417,7 @@
       if (!req) return;
 
       if (state.activeTab === "grill") {
-        const qs = req.questions || [];
-        const answered = qs.filter((q) => q.status === "answered" || state.stagedAnswers[q.id]?.option || state.stagedAnswers[q.id]?.text).length;
-        $("grill-progress").textContent = `访谈进度：已答 ${answered} / 共 ${qs.length} 题`;
+        updateGrillBar(req);
         renderGrill(req);
       } else if (isDocTab) {
         const labels = {
@@ -436,6 +440,34 @@
       }
     }
 
+    // staged: being edited, goes out with the next send. sent: already sent, shown until the
+    // agent confirms it with status "answered". merged: what the card displays.
+    function answerView(q) {
+      const confirmed = q.status === "answered";
+      const sent = confirmed ? {} : (state.sentAnswers[q.id] || {});
+      const staged = state.stagedAnswers[q.id] || {};
+      const isStaged = Boolean(staged.option || String(staged.text || "").trim());
+      const isSent = Boolean(sent.option || String(sent.text || "").trim());
+      return { confirmed, sent, staged, merged: { ...(q.answer || {}), ...sent, ...staged }, isStaged, isSent };
+    }
+
+    // One primary button per round, like grill-with-ui. "Generate requirement" only becomes
+    // prominent once the agent says the interview has converged (grillReady).
+    function updateGrillBar(req) {
+      const views = (req.questions || []).map(answerView);
+      const stagedCount = views.filter((v) => v.isStaged).length;
+      const answered = views.filter((v) => v.confirmed || v.isStaged || v.isSent).length;
+      const total = views.length;
+      const round = (req.questions || []).reduce((max, q) => Math.max(max, Number(q.round) || 1), 1);
+      $("grill-progress").textContent = `访谈进度：第 ${round} 轮 · 已答 ${answered} / 共 ${total} 题`;
+      $("grill-send").textContent = `发送本轮回答给 Agent（已作答 ${stagedCount} 题）`;
+      const finish = $("grill-finish");
+      const ready = req.grillReady === true;
+      finish.className = ready ? "btn ok" : "btn ghost";
+      finish.textContent = ready ? "确认并生成需求" : "提前生成需求";
+      finish.title = ready ? "所有关键问题已收敛，可以生成需求" : "访谈尚未收敛；未回答的问题会按假设写进需求";
+    }
+
     function renderGrill(req) {
       const container = $("grill-view");
       if (container.contains(document.activeElement) && document.activeElement?.tagName === "INPUT") return;
@@ -448,10 +480,19 @@
         container.append(empty);
         return;
       }
+      let lastRound = null;
       for (const q of questions) {
-        const staged = state.stagedAnswers[q.id] || q.answer || {};
+        const view = answerView(q);
+        const staged = view.merged;
+        if (q.round && q.round !== lastRound) {
+          const divider = document.createElement("div");
+          divider.className = "round-divider";
+          divider.textContent = `第 ${q.round} 轮`;
+          container.append(divider);
+          lastRound = q.round;
+        }
         const card = document.createElement("article");
-        card.className = "q-card" + (q.status === "answered" ? " answered" : "");
+        card.className = "q-card" + (view.confirmed || view.isStaged || view.isSent ? " answered" : "");
         card.dataset.questionId = q.id;
         const head = document.createElement("div");
         head.className = "q-head";
@@ -460,7 +501,8 @@
         title.textContent = `${q.id.toUpperCase()} · ${q.title}`;
         const status = document.createElement("span");
         status.className = "req-stage";
-        status.textContent = q.status === "answered" ? "已确认" : "待回答";
+        status.textContent = (q.round ? `第 ${q.round} 轮 · ` : "")
+          + (view.confirmed ? "已确认" : view.isStaged ? "待发送" : view.isSent ? "已发送" : "待回答");
         head.append(title, status);
         card.append(head);
         if (q.body) {
@@ -489,6 +531,7 @@
             btn.addEventListener("click", () => {
               state.stagedAnswers[q.id] = { ...(state.stagedAnswers[q.id] || {}), option: opt.k };
               renderGrill(req);
+              updateGrillBar(req);
             });
             opts.append(btn);
           }
@@ -508,6 +551,7 @@
         note.value = staged.text || "";
         note.addEventListener("input", () => {
           state.stagedAnswers[q.id] = { ...(state.stagedAnswers[q.id] || {}), text: note.value };
+          updateGrillBar(req);
         });
         card.append(note);
         container.append(card);
@@ -582,7 +626,12 @@
         card.className = `msg ${item.who || "agent"}`;
         const head = document.createElement("div");
         head.className = "msg-head";
-        head.textContent = `${item.who === "user" ? "你" : "Agent"} · ${item.stage || ""}${item.action ? ` · ${item.action}` : ""}`;
+        const stageLabel = { grill: "访谈", requirement: "需求", design: "设计", plan: "计划", tasks: "任务" }[item.stage] || item.stage || "";
+        const actionLabel = {
+          approve: "已批准", "stage.approve": "已批准", finish: "已结束访谈", "grill.finish": "已结束访谈",
+          feedback: "反馈", "stage.send": "反馈", "grill.send": "本轮回答", "req.create": "新建", "req.rename": "重命名",
+        }[item.action] || item.action || "";
+        head.textContent = `${item.who === "user" ? "你" : "Agent"} · ${stageLabel}${actionLabel ? ` · ${actionLabel}` : ""}`;
         const text = document.createElement("div");
         text.className = "msg-text";
         text.innerHTML = renderInlineMd(item.text);
@@ -637,13 +686,29 @@
       renderTasks();
     });
 
+    // Same wording as eventText() in server.mjs, which later replaces this local message.
+    function grillSummary(eventKind, text, answers) {
+      if (text) return text;
+      const parts = answers.map((a) => `${a.id.toUpperCase()} ${[a.option, a.text].filter(Boolean).join("：")}`);
+      if (eventKind === "grill.finish") return parts.length ? `结束访谈，回答 ${parts.join("；")}` : "结束访谈";
+      return parts.length ? `已作答 ${parts.join("；")}` : "";
+    }
+
     async function sendGrill(eventKind) {
       const req = currentReq();
       if (!req) return showToast("请先选择一条需求");
       const text = $("grill-note").value.trim();
-      const answers = Object.entries(state.stagedAnswers).map(([qid, ans]) => ({ id: qid, ...ans }));
+      // Each answer goes out complete, so the agent can store it as-is.
+      const byId = new Map((req.questions || []).map((q) => [q.id, q]));
+      const answers = Object.keys(state.stagedAnswers)
+        .map((qid) => ({ id: qid, ...answerView(byId.get(qid) || { id: qid, status: "open" }).merged }))
+        .filter((a) => a.option || String(a.text || "").trim());
+      if (eventKind === "grill.send" && answers.length === 0 && !text) {
+        return showToast("请先点选选项或填写补充，再发送本轮回答");
+      }
       await postEvent({ kind: eventKind, id: req.id, stage: "grill", answers, text });
-      req.thread = [...(req.thread || []), { who: "user", stage: "grill", action: eventKind, text: text || `已提交 ${answers.length} 题访谈回答` }];
+      req.thread = [...(req.thread || []), { who: "user", stage: "grill", action: eventKind, text: grillSummary(eventKind, text, answers) }];
+      for (const a of answers) state.sentAnswers[a.id] = { ...(a.option ? { option: a.option } : {}), ...(a.text ? { text: a.text } : {}) };
       state.stagedAnswers = {};
       $("grill-note").value = "";
       render();

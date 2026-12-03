@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import http from "node:http";
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -14,7 +14,7 @@ const htmlPath = join(__dirname, "index.html");
  * @typedef {{id: string, round?: number, title: string, body?: string, options?: {k: string, text: string}[], rec?: {option: string, why?: string}, status?: "open" | "answered", answer?: {option?: string, text?: string}}} GrillQuestion
  * @typedef {{id: string, title: string, status: "todo" | "doing" | "done", note?: string}} TaskItem
  * @typedef {{id?: string, who: "user" | "agent", stage?: string, action?: string, text: string, at?: string}} ThreadItem
- * @typedef {{id: string, title: string, stage: "grill" | "requirement" | "design" | "plan" | "tasks" | "done", questions: GrillQuestion[], requirement: string, design: string, plan: string, tasks: TaskItem[], thread: ThreadItem[], updatedAt: string}} RequirementItem
+ * @typedef {{id: string, title: string, stage: "grill" | "requirement" | "design" | "plan" | "tasks" | "done", grillReady?: boolean, questions: GrillQuestion[], requirement: string, design: string, plan: string, tasks: TaskItem[], thread: ThreadItem[], updatedAt: string}} RequirementItem
  * @typedef {{project: string, agent: {status: "idle" | "working" | "waiting", message: string, handled: number, since: string}, activeId: string | null, requirements: RequirementItem[]}} State
  */
 
@@ -109,6 +109,7 @@ function applyPatch(state, patch) {
           id: item.id,
           title: item.title.trim(),
           stage: item.stage || "grill",
+          grillReady: Boolean(item.grillReady),
           questions: Array.isArray(item.questions) ? item.questions : [],
           requirement: typeof item.requirement === "string" ? item.requirement : "",
           design: typeof item.design === "string" ? item.design : "",
@@ -137,6 +138,7 @@ function applyPatch(state, patch) {
           ...cur,
           ...(item.title !== undefined ? { title: String(item.title).trim() } : {}),
           ...(item.stage !== undefined ? { stage: item.stage } : {}),
+          ...(item.grillReady !== undefined ? { grillReady: Boolean(item.grillReady) } : {}),
           questions,
           ...(item.requirement !== undefined ? { requirement: String(item.requirement) } : {}),
           ...(item.design !== undefined ? { design: String(item.design) } : {}),
@@ -151,8 +153,45 @@ function applyPatch(state, patch) {
   return next;
 }
 
+/**
+ * The page never writes state.json, so the user's replies exist only in events.jsonl.
+ * Merge them into each requirement's thread when the state is read; state.json stays untouched.
+ * @param {State} state @param {any[]} events @returns {State}
+ */
+function projectThread(state, events) {
+  return {
+    ...state,
+    requirements: (state.requirements || []).map((req) => {
+      const fromEvents = events
+        .filter((e) => e && e.id === req.id && e.kind !== "req.delete")
+        .map((e) => ({ who: /** @type {const} */ ("user"), stage: e.stage || "requirement", action: String(e.kind), text: eventText(e), at: e.at }));
+      const thread = [...(req.thread || []), ...fromEvents];
+      thread.sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")));
+      return { ...req, thread };
+    }),
+  };
+}
+
+/** @param {any} event @returns {string} */
+function eventText(event) {
+  if (typeof event.text === "string" && event.text.trim()) return event.text;
+  if (event.kind === "req.create") return `新建需求「${event.title}」`;
+  if (event.kind === "req.rename") return `重命名为「${event.title}」`;
+  if (event.kind === "grill.send" || event.kind === "grill.finish") {
+    // Keep in sync with grillSummary() in index.html.
+    const parts = (Array.isArray(event.answers) ? event.answers : [])
+      .map((/** @type {any} */ a) => `${String(a?.id || "").toUpperCase()} ${[a?.option, a?.text].filter(Boolean).join("：")}`);
+    if (event.kind === "grill.finish") return parts.length ? `结束访谈，回答 ${parts.join("；")}` : "结束访谈";
+    return parts.length ? `已作答 ${parts.join("；")}` : "";
+  }
+  if (Array.isArray(event.tasks)) return "已同步任务调整";
+  if (event.kind === "stage.approve") return "已批准";
+  return "已提交编辑";
+}
+
 /** @param {string} dataDir @param {number} port */
 async function startServer(dataDir, port) {
+  const build = await selfBuild();
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || "/", "http://127.0.0.1");
@@ -162,12 +201,12 @@ async function startServer(dataDir, port) {
         return res.end(html);
       }
       if (req.method === "GET" && url.pathname === "/api/health") {
-        return sendJson(res, 200, { ok: true });
+        return sendJson(res, 200, { ok: true, build, pid: process.pid, script: __dirname });
       }
       if (req.method === "GET" && url.pathname === "/api/state") {
         const [state, events] = await Promise.all([readState(dataDir), readEvents(dataDir)]);
         const pending = events.filter((e) => e.seq > (state.agent?.handled || 0));
-        return sendJson(res, 200, { state, pendingCount: pending.length });
+        return sendJson(res, 200, { state: projectThread(state, events), pendingCount: pending.length });
       }
       if (req.method === "POST" && url.pathname === "/api/event") {
         const body = await readJson(req);
@@ -187,6 +226,81 @@ async function startServer(dataDir, port) {
   const addr = server.address();
   if (!addr || typeof addr === "string") throw new Error("No TCP address");
   return { server, url: `http://127.0.0.1:${addr.port}`, port: addr.port };
+}
+
+/** Hash of this file: lets `ensure` tell a server running older code from a current one. */
+async function selfBuild() {
+  return createHash("sha256").update(await readFile(fileURLToPath(import.meta.url))).digest("hex").slice(0, 12);
+}
+
+/** @param {unknown} url */
+async function probe(url) {
+  if (typeof url !== "string") return null;
+  try {
+    const res = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1500) });
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** @param {{pid: number, url: string}} saved */
+async function stopServer(saved) {
+  try { process.kill(saved.pid); } catch { /* already gone */ }
+  for (let i = 0; i < 30 && (await probe(saved.url))?.ok; i += 1) await delay(100);
+}
+
+/**
+ * Start this project's page server, or reuse the running one. The page is read from disk on
+ * every request, but the server code is not: a server started from an older server.mjs is replaced.
+ * @param {string} dataDir */
+async function ensureServer(dataDir) {
+  const serverFile = join(dataDir, "server.json");
+  const build = await selfBuild();
+  /** @type {{url: string, pid: number} | null} */
+  let stale = null;
+  let foreign = false;
+  try {
+    const saved = JSON.parse(await readFile(serverFile, "utf8"));
+    const health = await probe(saved.url);
+    if (health?.ok) {
+      if (health.build === build) {
+        console.log(JSON.stringify({ url: saved.url, pid: saved.pid, started: false }));
+        return;
+      }
+      // A pid read from disk is only stopped once the process behind it says it is this skill's server.
+      if (health.pid === saved.pid && health.script === __dirname) stale = saved;
+      else foreign = true;
+    }
+  } catch { /* no server.json, or nothing answers: start fresh */ }
+  if (foreign) throw new Error("The saved server url is answered by another process; stop it yourself, then run ensure again");
+  if (stale) await stopServer(stale);
+
+  const self = fileURLToPath(import.meta.url);
+  const child = spawn(process.execPath, [self, "serve", "--port", "0", "--dir", dataDir], {
+    cwd: process.cwd(),
+    detached: true,
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  /** @type {{url: string, pid: number}} */
+  const info = await new Promise((resolve, reject) => {
+    let out = "";
+    const timer = setTimeout(() => reject(new Error("Timed out starting server")), 10_000);
+    child.stdout.on("data", (chunk) => {
+      out += String(chunk);
+      const nl = out.indexOf("\n");
+      if (nl !== -1) {
+        clearTimeout(timer);
+        try { resolve(JSON.parse(out.slice(0, nl))); } catch (e) { reject(e); }
+      }
+    });
+    child.once("error", (e) => { clearTimeout(timer); reject(e); });
+  });
+  child.stdout.destroy();
+  child.unref();
+  await mkdir(dataDir, { recursive: true });
+  await writeFile(serverFile, JSON.stringify({ url: info.url, pid: info.pid }, null, 2), "utf8");
+  console.log(JSON.stringify({ url: info.url, pid: info.pid, started: true, ...(stale ? { restarted: true } : {}) }));
 }
 
 /** @param {http.ServerResponse} res @param {number} status @param {unknown} body */
@@ -226,41 +340,7 @@ try {
     process.once("SIGINT", close);
     process.once("SIGTERM", close);
   } else if (cmd === "ensure") {
-    const serverFile = join(dataDir, "server.json");
-    let existing = null;
-    try {
-      const saved = JSON.parse(await readFile(serverFile, "utf8"));
-      if (saved?.url && (await fetch(`${saved.url}/api/health`)).ok) existing = saved;
-    } catch { /* start fresh */ }
-    if (existing) {
-      console.log(JSON.stringify({ ...existing, started: false }));
-    } else {
-      const self = fileURLToPath(import.meta.url);
-      const child = spawn(process.execPath, [self, "serve", "--port", "0", "--dir", dataDir], {
-        cwd: process.cwd(),
-        detached: true,
-        stdio: ["ignore", "pipe", "ignore"],
-      });
-      /** @type {{url: string, pid: number}} */
-      const info = await new Promise((resolve, reject) => {
-        let out = "";
-        const timer = setTimeout(() => reject(new Error("Timed out starting server")), 10_000);
-        child.stdout.on("data", (chunk) => {
-          out += String(chunk);
-          const nl = out.indexOf("\n");
-          if (nl !== -1) {
-            clearTimeout(timer);
-            try { resolve(JSON.parse(out.slice(0, nl))); } catch (e) { reject(e); }
-          }
-        });
-        child.once("error", (e) => { clearTimeout(timer); reject(e); });
-      });
-      child.stdout.destroy();
-      child.unref();
-      await mkdir(dataDir, { recursive: true });
-      await writeFile(serverFile, JSON.stringify({ url: info.url, pid: info.pid }, null, 2), "utf8");
-      console.log(JSON.stringify({ url: info.url, pid: info.pid, started: true }));
-    }
+    await ensureServer(dataDir);
   } else if (cmd === "patch") {
     const filePath = opt(args, "--file");
     const raw = filePath ? await readFile(filePath, "utf8") : await readStdin();
@@ -293,7 +373,7 @@ try {
     }
     const latestState = await readState(dataDir);
     await writeState(dataDir, applyPatch(latestState, { agent: { status: "working", message: "已收到你的反馈，正在处理…" } }));
-    console.log(JSON.stringify({ events: pending, latest: pending[pending.length - 1] }));
+    console.log(JSON.stringify({ events: pending, latest: pending[pending.length - 1], handledThrough: pending[pending.length - 1].seq }));
   } else {
     console.log("Usage: node server.mjs <serve|ensure|patch|wait|poll> [--dir <path>]");
   }
