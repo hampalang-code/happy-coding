@@ -93,7 +93,11 @@ test("三栏极简工作台支持项目级数据、左栏增删改、中栏四�
 
     await page.click('[data-tab="grill"]');
     await page.click('[data-q-option="q1:A"]');
-    await page.fill('[data-q-note="q1"]', "加上每周复盘");
+    // 验证聚焦补充输入框并跨过 1 秒轮询后，光标不会丢失且可正常输入
+    await page.locator('[data-q-note="q1"]').click();
+    await page.waitForTimeout(1200);
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-q-note")), "q1");
+    await page.keyboard.type("加上每周复盘");
     await page.click("#approve-stage");
 
     const code = await new Promise((resolve) => waitProc.once("close", resolve));

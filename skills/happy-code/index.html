@@ -198,6 +198,7 @@
       localTasks: [],
       dirtyTasks: false,
       stagedAnswers: {},
+      lastStateJson: "",
     };
 
     const $ = (id) => document.getElementById(id);
@@ -388,6 +389,7 @@
 
     function renderGrill(req) {
       const container = $("grill-view");
+      if (container.contains(document.activeElement) && document.activeElement?.tagName === "INPUT") return;
       container.replaceChildren();
       const questions = req.questions || [];
       if (questions.length === 0) {
@@ -465,6 +467,7 @@
 
     function renderTasks() {
       const list = $("task-list");
+      if (list.contains(document.activeElement) && (document.activeElement?.tagName === "INPUT" || document.activeElement?.tagName === "SELECT")) return;
       list.replaceChildren();
       if (state.localTasks.length === 0) {
         const empty = document.createElement("div");
@@ -625,6 +628,9 @@
         const res = await fetch("/api/state", { cache: "no-store" });
         if (!res.ok) return;
         const { state: remote } = await res.json();
+        const serialized = JSON.stringify(remote);
+        if (serialized === state.lastStateJson) return;
+        state.lastStateJson = serialized;
         state.data = remote;
         if (!state.selectedId || !remote.requirements.some((r) => r.id === state.selectedId)) {
           state.selectedId = remote.activeId || remote.requirements[0]?.id || null;
