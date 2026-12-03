@@ -19,7 +19,7 @@
  * @property {boolean} blocked
  * @property {string} blockedReason
  * @property {{status: "failed-verification" | "missing-evidence", reason: string} | null} verification
- * @property {({id: string, type: "git" | "manual" | "agent-summary" | "test", taskId?: string, createdAt: string} & Record<string, unknown>)[]} evidence
+ * @property {({id: string, type: "git" | "manual" | "agent-summary" | "test" | "github-pr", taskId?: string, createdAt: string} & Record<string, unknown>)[]} evidence
  * @property {boolean} reopened
  * @property {string} reopenedReason
  * @property {{id: string, relation: string, feedbackId?: string}[]} relatedRequirements
@@ -557,10 +557,18 @@ function renderEvidence() {
     header.className = "evidence-header";
     const badge = document.createElement("span");
     badge.className = "signal-badge";
-    badge.textContent = evidence.type === "agent-summary" ? "Agent 自述" : evidence.type;
+    badge.textContent = evidence.type === "agent-summary" ? "Agent 自述" : evidence.type === "github-pr" ? "远程平台 PR" : evidence.type;
     header.append(badge);
     const title = document.createElement("strong");
-    title.textContent = evidence.type === "git" ? `${String(evidence.sha).slice(0, 8)} · ${String(evidence.title)}` : evidence.type === "manual" ? String(evidence.note) : evidence.type === "test" ? String(evidence.command) : String(evidence.goal);
+    title.textContent = evidence.type === "git"
+      ? `${String(evidence.sha).slice(0, 8)} · ${String(evidence.title)}`
+      : evidence.type === "manual"
+        ? String(evidence.note)
+        : evidence.type === "test"
+          ? String(evidence.command)
+          : evidence.type === "github-pr"
+            ? `PR #${String(evidence.prNumber)} · ${String(evidence.title)}`
+            : String(evidence.goal);
     const task = document.createElement("div");
     task.className = "event-meta";
     task.textContent = evidence.taskId ? `关联 ${evidence.taskId}` : "关联需求";
@@ -569,6 +577,12 @@ function renderEvidence() {
       const result = document.createElement("p");
       result.className = "event-meta";
       result.textContent = `${String(evidence.result)} · ${Array.isArray(evidence.criteria) ? evidence.criteria.join(", ") : ""} · ${String(evidence.logPath)}`;
+      item.append(result);
+    }
+    if (evidence.type === "github-pr") {
+      const result = document.createElement("p");
+      result.className = "event-meta";
+      result.textContent = `${String(evidence.prState)} · ${String(evidence.result)} · 刷新于 ${formatTime(String(evidence.refreshedAt || evidence.createdAt))}`;
       item.append(result);
     }
     if (typeof evidence.url === "string") {
@@ -615,6 +629,7 @@ function renderEvents() {
       "requirement.blocked": "需求已阻塞",
       "requirement.unblocked": "阻塞已解除",
       "evidence.added": "证据已加入交付链",
+      "evidence.refreshed": "远程证据已刷新",
       "verification.recorded": "验证跟进已记录",
       "feedback.added": "反馈已记录",
       "feedback.confirmed": "反馈分类已确认",
@@ -1100,6 +1115,35 @@ query("#confirm-publish", HTMLButtonElement).addEventListener("click", async () 
   } catch (error) {
     errorBox.hidden = false;
     errorBox.textContent = error instanceof Error ? error.message : String(error);
+  }
+});
+
+query("#pr-evidence", HTMLButtonElement).addEventListener("click", () => {
+  if (!state.selected) return;
+  query("#pr-number", HTMLInputElement).value = "";
+  fillCriteria(query("#pr-criteria", HTMLElement));
+  openEvidenceDialog(query("#pr-dialog", HTMLDialogElement), query("#pr-task", HTMLSelectElement));
+});
+query("#cancel-pr", HTMLButtonElement).addEventListener("click", () => closeDialog(query("#pr-dialog", HTMLDialogElement)));
+query("#confirm-pr", HTMLButtonElement).addEventListener("click", async () => {
+  if (!state.selected) return;
+  const prNumber = Number(query("#pr-number", HTMLInputElement).value);
+  try {
+    await request(`/api/requirements/${state.selected.id}/evidence/pr`, {
+      method: "POST",
+      body: JSON.stringify({
+        prNumber,
+        criteria: selectedCriteria("#pr-criteria"),
+        taskId: query("#pr-task", HTMLSelectElement).value || undefined,
+        expectedRevision: state.selected.revision,
+        actor: "user",
+      }),
+    });
+    closeDialog(query("#pr-dialog", HTMLDialogElement));
+    await refresh(state.selected.id);
+    showToast(`PR #${prNumber} 证据已更新`);
+  } catch (error) {
+    showAppError(error);
   }
 });
 

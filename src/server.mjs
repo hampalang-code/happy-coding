@@ -27,6 +27,7 @@ const testRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/test
 const gitEvidenceRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/evidence/git$`);
 const manualEvidenceRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/evidence/manual$`);
 const agentSummaryRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/evidence/agent-summary$`);
+const prEvidenceRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/evidence/pr$`);
 const evidenceRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/evidence$`);
 const feedbackRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/feedback$`);
 const feedbackConfirmRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/feedback/(FB-\\d{3,})/confirm$`);
@@ -249,6 +250,13 @@ export async function startHttpServer(options = {}) {
       const agentSummaryMatch = url.pathname.match(agentSummaryRoute);
       if (request.method === "POST" && agentSummaryMatch) {
         return await respondEvidence(store.addAgentSummaryEvidence.bind(store), agentSummaryMatch[1], await readJson(request), response);
+      }
+      const prEvidenceMatch = url.pathname.match(prEvidenceRoute);
+      if (request.method === "POST" && prEvidenceMatch) {
+        const input = await readJson(request);
+        const result = await github.syncPrEvidence(prEvidenceMatch[1], input);
+        await index.invalidate();
+        return send(response, result.updated ? 200 : 201, result);
       }
       const evidenceMatch = url.pathname.match(evidenceRoute);
       if (request.method === "GET" && evidenceMatch) {

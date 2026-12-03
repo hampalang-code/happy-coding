@@ -52,12 +52,13 @@ export function verificationEvidenceIds(requirement) {
 
 /** @param {import("./store.mjs").Requirement} requirement @param {string} criterion */
 function latestCriterionEvidence(requirement, criterion) {
-  return [...requirement.evidence].reverse().find((item) => ["test", "manual"].includes(item.type) && Array.isArray(item.criteria) && item.criteria.includes(criterion));
+  return [...requirement.evidence].reverse().find((item) => ["test", "manual", "github-pr"].includes(item.type) && Array.isArray(item.criteria) && item.criteria.includes(criterion));
 }
 
 /** @param {Record<string, any>} evidence */
 export function isValidVerificationEvidence(evidence) {
   if (evidence.type === "manual") return evidence.result === "pass";
   if (evidence.type === "test") return evidence.result === "pass" && evidence.exitCode === 0 && evidence.partial !== true;
+  if (evidence.type === "github-pr") return evidence.result === "pass";
   return false;
 }

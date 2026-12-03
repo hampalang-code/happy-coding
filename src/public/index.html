@@ -219,6 +219,7 @@
         <button class="button secondary" id="manual-evidence" type="button">添加人工验证</button>
         <button class="button secondary" id="agent-evidence" type="button">记录 Agent 摘要</button>
         <button class="button secondary" id="test-evidence" type="button">运行本地测试</button>
+        <button class="button secondary" id="pr-evidence" type="button">关联 / 刷新 PR</button>
       </div>
       <div class="evidence-list" id="evidence-list"></div>
       <p class="panel-note">创建与修订按发生顺序写入 JSONL，不依赖界面内存。</p>
@@ -393,6 +394,21 @@
     <div class="form-actions">
       <button class="button secondary" id="cancel-publish" type="button">取消</button>
       <button class="button primary" id="confirm-publish" type="button">确认发布 / 同步</button>
+    </div>
+  </dialog>
+
+  <dialog class="create-dialog" id="pr-dialog" aria-labelledby="pr-dialog-title">
+    <p class="section-kicker">GITHUB PR &amp; CHECKS</p>
+    <h2 id="pr-dialog-title">关联 / 刷新 GitHub PR 证据</h2>
+    <p class="dialog-intro">仅在本次显式操作时通过 gh 拉取 PR 审阅与 checks 摘要，普通浏览只使用本地缓存。</p>
+    <label for="pr-number">PR 编号</label>
+    <input id="pr-number" type="number" min="1" required autocomplete="off" placeholder="例如：42">
+    <fieldset class="criteria-picker" id="pr-criteria"><legend>映射验收标准</legend></fieldset>
+    <label for="pr-task">关联任务</label>
+    <select id="pr-task"></select>
+    <div class="form-actions">
+      <button class="button secondary" id="cancel-pr" type="button">取消</button>
+      <button class="button primary" id="confirm-pr" type="button">关联 / 刷新</button>
     </div>
   </dialog>
 

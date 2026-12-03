@@ -31,7 +31,7 @@ import { criterionIds, currentCriteriaHash, doneBlockers, verificationEvidenceId
  * @property {boolean} blocked
  * @property {string} blockedReason
  * @property {{status: "failed-verification" | "missing-evidence", reason: string} | null} verification
- * @property {({id: string, type: "git" | "manual" | "agent-summary" | "test", taskId?: string, createdAt: string, criteria?: string[]} & Record<string, unknown>)[]} evidence
+ * @property {({id: string, type: "git" | "manual" | "agent-summary" | "test" | "github-pr", taskId?: string, createdAt: string, criteria?: string[]} & Record<string, unknown>)[]} evidence
  * @property {boolean} reopened
  * @property {string} reopenedReason
  * @property {{id: string, relation: "spawned-from" | "follow-up" | "related", feedbackId?: string}[]} relatedRequirements
@@ -326,6 +326,46 @@ export class RequirementStore {
       return { requirement, event };
     });
     return { evidence, requirement, duplicate: requirement.revision === existing.revision };
+  }
+
+  /**
+   * @param {string} id
+   * @param {Requirement["evidence"][number]} evidence
+   * @param {number} expectedRevision
+   * @param {string} actor
+   * @param {string} [taskId]
+   */
+  async upsertGithubPrEvidence(id, evidence, expectedRevision, actor, taskId) {
+    let updatedExisting = false;
+    const requirement = await this.mutate(id, expectedRevision, (current) => {
+      if (taskId && !current.tasks.some((task) => task.id === taskId)) {
+        throw new DomainError("TASK_NOT_FOUND", `Task ${taskId} does not exist on ${id}`, 422);
+      }
+      const now = new Date().toISOString();
+      const item = { ...evidence, createdAt: evidence.createdAt || now, criteriaHash: currentCriteriaHash(current) };
+      if (Array.isArray(item.criteria)) {
+        for (const criterion of item.criteria) {
+          if (!criterionIds(current).includes(criterion)) throw new DomainError("INVALID_ACCEPTANCE_CRITERIA", `Unknown acceptance criterion ${criterion}`, 422);
+        }
+      }
+      const exists = current.evidence.some((entry) => entry.id === evidence.id);
+      updatedExisting = exists;
+      const nextEvidence = exists
+        ? [...current.evidence.filter((entry) => entry.id !== evidence.id), item]
+        : [...current.evidence, item];
+      const nextRequirement = { ...current, evidence: nextEvidence, revision: current.revision + 1, updatedAt: now };
+      const event = {
+        eventId: randomUUID(),
+        type: exists ? "evidence.refreshed" : "evidence.added",
+        requirementId: id,
+        revision: nextRequirement.revision,
+        actor,
+        at: now,
+        data: item,
+      };
+      return { requirement: nextRequirement, event };
+    });
+    return { evidence, requirement, updated: updatedExisting };
   }
 
   /**
@@ -1214,7 +1254,7 @@ function parseEvidence(source) {
   if (!Array.isArray(value)) throw new DomainError("INVALID_EVIDENCE", "evidence must be an array", 422);
   const ids = new Set();
   return value.map((item) => {
-    if (!item || typeof item !== "object" || !["git", "manual", "agent-summary", "test"].includes(item.type) || ids.has(item.id)) {
+    if (!item || typeof item !== "object" || !["git", "manual", "agent-summary", "test", "github-pr"].includes(item.type) || ids.has(item.id)) {
       throw new DomainError("INVALID_EVIDENCE", "Invalid evidence metadata", 422);
     }
     ids.add(item.id);

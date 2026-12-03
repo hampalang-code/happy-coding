@@ -150,6 +150,65 @@ export class GithubImporter {
     const comments = raw.comments.map(validateComment);
     return this.store.syncGithubComments(id, comments, { syncedAt: new Date().toISOString() });
   }
+
+  /**
+   * @param {string} id
+   * @param {{prNumber: number, criteria?: string[], taskId?: string, expectedRevision: number, actor?: string}} input
+   */
+  async syncPrEvidence(id, input) {
+    const prNumber = Number(input.prNumber);
+    if (!Number.isSafeInteger(prNumber) || prNumber < 1) {
+      throw new DomainError("VALIDATION_ERROR", "prNumber must be a positive integer", 400);
+    }
+    const raw = await runGithub(["pr", "view", String(prNumber), "--json", "number,title,url,state,reviewDecision,statusCheckRollup"]);
+    const pr = validatePullRequest(raw, prNumber);
+    const now = new Date().toISOString();
+    /** @type {import("./store.mjs").Requirement["evidence"][number]} */
+    const evidence = {
+      id: `github-pr:${pr.number}`,
+      type: "github-pr",
+      source: "github",
+      prNumber: pr.number,
+      title: redactText(pr.title),
+      url: pr.url,
+      prState: pr.state,
+      reviewDecision: pr.reviewDecision,
+      checks: pr.checks,
+      result: summarizeChecks(pr.checks),
+      criteria: Array.isArray(input.criteria) ? input.criteria : [],
+      ...(input.taskId ? { taskId: input.taskId } : {}),
+      refreshedAt: now,
+      createdAt: now,
+    };
+    return this.store.upsertGithubPrEvidence(id, evidence, input.expectedRevision, input.actor || "user", input.taskId);
+  }
+}
+
+/** @param {any} pr @param {number} expectedNumber */
+function validatePullRequest(pr, expectedNumber) {
+  if (!pr || typeof pr !== "object" || pr.number !== expectedNumber || typeof pr.title !== "string" || !["OPEN", "CLOSED", "MERGED"].includes(pr.state)) {
+    invalidResponse();
+  }
+  const url = validateUrl(pr.url);
+  const reviewDecision = typeof pr.reviewDecision === "string" ? pr.reviewDecision : "NONE";
+  if (!Array.isArray(pr.statusCheckRollup)) invalidResponse();
+  const checks = pr.statusCheckRollup.map((/** @type {any} */ check) => ({
+    name: typeof check?.name === "string" ? check.name : typeof check?.context === "string" ? check.context : "check",
+    conclusion: String(check?.conclusion || check?.state || check?.status || "UNKNOWN").toUpperCase(),
+  }));
+  return { number: pr.number, title: pr.title, url, state: pr.state, reviewDecision, checks };
+}
+
+/** @param {{name: string, conclusion: string}[]} checks */
+function summarizeChecks(checks) {
+  if (checks.length === 0) return "pending";
+  const failedStates = new Set(["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STALE"]);
+  const pendingStates = new Set(["PENDING", "IN_PROGRESS", "QUEUED", "EXPECTED", "WAITING"]);
+  const passStates = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
+  if (checks.some((check) => failedStates.has(check.conclusion))) return "fail";
+  if (checks.some((check) => pendingStates.has(check.conclusion))) return "pending";
+  if (checks.every((check) => passStates.has(check.conclusion)) && checks.some((check) => check.conclusion === "SUCCESS")) return "pass";
+  return "unknown";
 }
 
 /** @param {any} comment */

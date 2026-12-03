@@ -119,6 +119,14 @@ try {
       actor: optionalOption(args, "--actor"),
       confirmed: args.includes("--confirm"),
     }), null, 2));
+  } else if (command === "evidence" && args[0] === "pr") {
+    console.log(JSON.stringify(await new GithubImporter(process.cwd(), store).syncPrEvidence(args[1] || "", {
+      prNumber: Number(option(args, "--pr")),
+      criteria: listOption(args, "--criteria") || [],
+      taskId: optionalOption(args, "--task"),
+      expectedRevision: Number(option(args, "--revision")),
+      actor: optionalOption(args, "--actor"),
+    }), null, 2));
   } else if (command === "feedback" && args[0] === "add") {
     console.log(JSON.stringify(await store.addFeedback(args[1] || "", {
       body: option(args, "--body"),
@@ -187,7 +195,7 @@ try {
       reason: optionalOption(args, "--reason"),
     }), null, 2));
   } else {
-    console.log("Commands: create --title <title> --problem <problem> | list [--all] | show <id> | update <id> [fields] --revision <number> | materialize <id> --revision <number> --assignee <agent> | task add <id> --title <title> --revision <number> [--assignee <agent>] | task update <id> <taskId> [--state <state>] [--assignee <agent>] --revision <number> | block <id> --blocked <boolean> --revision <number> [--reason <reason>] | verify <id> --status <status> --reason <reason> --revision <number> | test run <id> --command <command> [--arg <arg>] [--criteria <criterion>] --revision <number> [--timeout <ms>] | evidence git <id> [--sha <sha>] [--task <taskId>] --revision <number> | evidence manual <id> --note <note> --result <result> --revision <number> | evidence summary <id> --goal <goal> [--action <action>] [--result <result>] [--open <item>] [--confirm] --revision <number> | feedback add <id> --body <text> [--suggest discussion|defect|new-scope] --revision <number> | feedback confirm <id> <feedbackId> --classification discussion|defect|new-scope [--target review|clarified|planned] [--title <title>] [--reason <reason>] --revision <number> --actor user --confirm | transition <id> <state> --revision <number> [--actor <actor>] [--confirm] [--reason <reason>] | accept <id> --revision <number> --actor user [--reason <reason>] | archive <id> --revision <number> --actor user [--reason <reason>] | github-list | import <number> | publish <id> [--preview | --revision <number> --actor user --confirm [--overwrite-drift]] | sync <id> [--preview | --revision <number> --actor user --confirm [--overwrite-drift]] | sync-comments <id> | doctor | reindex | serve [--port <port>]");
+    console.log("Commands: create --title <title> --problem <problem> | list [--all] | show <id> | update <id> [fields] --revision <number> | materialize <id> --revision <number> --assignee <agent> | task add <id> --title <title> --revision <number> [--assignee <agent>] | task update <id> <taskId> [--state <state>] [--assignee <agent>] --revision <number> | block <id> --blocked <boolean> --revision <number> [--reason <reason>] | verify <id> --status <status> --reason <reason> --revision <number> | test run <id> --command <command> [--arg <arg>] [--criteria <criterion>] --revision <number> [--timeout <ms>] | evidence git <id> [--sha <sha>] [--task <taskId>] --revision <number> | evidence manual <id> --note <note> --result <result> --revision <number> | evidence summary <id> --goal <goal> [--action <action>] [--result <result>] [--open <item>] [--confirm] --revision <number> | evidence pr <id> --pr <number> [--criteria <criterion>] [--task <taskId>] --revision <number> | feedback add <id> --body <text> [--suggest discussion|defect|new-scope] --revision <number> | feedback confirm <id> <feedbackId> --classification discussion|defect|new-scope [--target review|clarified|planned] [--title <title>] [--reason <reason>] --revision <number> --actor user --confirm | transition <id> <state> --revision <number> [--actor <actor>] [--confirm] [--reason <reason>] | accept <id> --revision <number> --actor user [--reason <reason>] | archive <id> --revision <number> --actor user [--reason <reason>] | github-list | import <number> | publish <id> [--preview | --revision <number> --actor user --confirm [--overwrite-drift]] | sync <id> [--preview | --revision <number> --actor user --confirm [--overwrite-drift]] | sync-comments <id> | doctor | reindex | serve [--port <port>]");
   }
   if (["create", "update", "transition", "archive", "materialize", "task", "block", "accept", "import", "publish", "sync", "sync-comments", "verify", "evidence", "test", "feedback"].includes(command)) {
     await new RequirementIndex(process.cwd()).invalidate();

@@ -2,12 +2,12 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
-export async function makeFakeGithub(t, issues) {
+export async function makeFakeGithub(t, issues, prs = []) {
   const directory = await mkdtemp(join(tmpdir(), "fake-github-"));
   t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const scriptPath = join(directory, "fake-gh.mjs");
   const fixturePath = join(directory, "fixture.json");
-  await writeFile(fixturePath, JSON.stringify({ issues }), "utf8");
+  await writeFile(fixturePath, JSON.stringify({ issues, prs }), "utf8");
   await writeFile(scriptPath, `
 import { readFile, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
@@ -68,6 +68,16 @@ if (args[0] === "issue" && args[1] === "edit") {
   if (bodyIndex !== -1) issue.body = args[bodyIndex + 1] || "";
   await writeFile(process.env.FAKE_GH_FIXTURE, JSON.stringify(fixture), "utf8");
   console.log(JSON.stringify(issue));
+  process.exit(0);
+}
+if (args[0] === "pr" && args[1] === "view") {
+  const requested = Number(args[2]);
+  const pr = (fixture.prs || []).find((item) => item.number === requested);
+  if (!pr) {
+    console.error("pr not found");
+    process.exit(1);
+  }
+  console.log(JSON.stringify(pr));
   process.exit(0);
 }
 console.error("unexpected gh arguments: " + args.join(" "));
