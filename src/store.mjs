@@ -25,7 +25,7 @@ import { criterionIds, currentCriteriaHash, doneBlockers, verificationEvidenceId
  * @property {number} revision
  * @property {string} createdAt
  * @property {string} updatedAt
- * @property {{provider: "github", number: number, url: string, state: string, importedAt: string} | null} remote
+ * @property {{provider: "github", number: number, url: string, state: string, importedAt: string, syncedAt?: string, lastSyncedHash?: string} | null} remote
  * @property {{id: string, title: string, state: "todo" | "doing" | "blocked" | "done", assignee: string, createdAt: string, updatedAt: string}[]} tasks
  * @property {string[]} labels
  * @property {boolean} blocked
@@ -422,6 +422,29 @@ export class RequirementStore {
         reason,
         at: now,
         data: { taskId, title, state, assignee },
+      };
+      return { requirement, event };
+    });
+  }
+
+  /**
+   * @param {string} id
+   * @param {NonNullable<Requirement["remote"]>} remote
+   * @param {{expectedRevision: number, actor?: string, reason?: string, eventType?: "requirement.published" | "requirement.synced"}} input
+   */
+  async saveRemoteMapping(id, remote, input) {
+    return this.mutate(id, input.expectedRevision, (current) => {
+      const now = new Date().toISOString();
+      const requirement = { ...current, remote, revision: current.revision + 1, updatedAt: now };
+      const event = {
+        eventId: randomUUID(),
+        type: input.eventType || "requirement.synced",
+        requirementId: id,
+        revision: requirement.revision,
+        actor: input.actor || "user",
+        reason: input.reason || "",
+        at: now,
+        data: remote,
       };
       return { requirement, event };
     });
@@ -1185,12 +1208,20 @@ function parseRemote(value) {
   try {
     if (value === null) return null;
     if (typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid remote");
-    const remote = /** @type {{provider: string, number: number, url: string, state: string, importedAt: string}} */ (value);
+    const remote = /** @type {{provider: string, number: number, url: string, state: string, importedAt: string, syncedAt?: string, lastSyncedHash?: string}} */ (value);
     if (remote.provider !== "github" || !Number.isSafeInteger(remote.number) || remote.number < 1 || !["OPEN", "CLOSED"].includes(remote.state)) throw new Error("Invalid remote");
     const url = new URL(remote.url);
     if (url.protocol !== "https:") throw new Error("Invalid remote URL");
     requiredText(remote.importedAt, "importedAt");
-    return { provider: "github", number: remote.number, url: url.toString(), state: remote.state, importedAt: remote.importedAt };
+    return {
+      provider: "github",
+      number: remote.number,
+      url: url.toString(),
+      state: remote.state,
+      importedAt: remote.importedAt,
+      ...(typeof remote.syncedAt === "string" ? { syncedAt: remote.syncedAt } : {}),
+      ...(typeof remote.lastSyncedHash === "string" ? { lastSyncedHash: remote.lastSyncedHash } : {}),
+    };
   } catch {
     throw new DomainError("INVALID_REMOTE", "Invalid GitHub remote metadata", 422);
   }

@@ -30,6 +30,8 @@ const agentSummaryRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURC
 const evidenceRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/evidence$`);
 const feedbackRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/feedback$`);
 const feedbackConfirmRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/feedback/(FB-\\d{3,})/confirm$`);
+const githubPreviewRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/github/preview$`);
+const githubPublishRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/github/publish$`);
 
 /** @type {Record<string, [string, string]>} */
 const publicFiles = {
@@ -272,6 +274,17 @@ export async function startHttpServer(options = {}) {
         const result = await store.confirmFeedback(feedbackConfirmMatch[1], feedbackConfirmMatch[2], input);
         await index.invalidate();
         return send(response, result.createdRequirement ? 201 : 200, result);
+      }
+      const githubPreviewMatch = url.pathname.match(githubPreviewRoute);
+      if (request.method === "GET" && githubPreviewMatch) {
+        return send(response, 200, await github.previewPublish(githubPreviewMatch[1]));
+      }
+      const githubPublishMatch = url.pathname.match(githubPublishRoute);
+      if (request.method === "POST" && githubPublishMatch) {
+        const input = await readJson(request);
+        const result = await github.publish(githubPublishMatch[1], input);
+        await index.invalidate();
+        return send(response, result.action === "create" ? 201 : 200, result);
       }
       return send(response, 404, { error: { code: "NOT_FOUND", message: "Route not found" } });
     } catch (error) {

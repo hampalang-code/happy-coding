@@ -113,6 +113,7 @@
           <div class="identity"><span class="requirement-id" id="detail-id"></span><span class="state-badge" id="detail-state"></span></div>
           <div class="detail-actions">
             <button class="button secondary" id="edit-requirement" type="button">编辑需求</button>
+            <button class="button secondary" id="publish-github" type="button">发布 / 同步 GitHub</button>
             <button class="button secondary" id="accept-external" type="button">接受外部修订</button>
             <button class="button secondary" id="archive-requirement" type="button">归档需求</button>
           </div>
@@ -374,6 +375,22 @@
     <div class="form-actions">
       <button class="button secondary" id="cancel-feedback" type="button">取消</button>
       <button class="button primary" id="confirm-feedback" type="button">确认分类</button>
+    </div>
+  </dialog>
+
+  <dialog class="create-dialog" id="publish-dialog" aria-labelledby="publish-dialog-title">
+    <p class="section-kicker">GITHUB PUBLISH / SYNC</p>
+    <h2 id="publish-dialog-title">预览发布差异</h2>
+    <p class="dialog-intro" id="publish-sensitive"></p>
+    <p class="form-error" id="publish-drift" role="alert" hidden>检测到远程 Issue 在上次同步后被外部修改，默认不会静默覆盖。</p>
+    <label id="publish-overwrite-label" hidden>
+      <input type="checkbox" id="publish-overwrite-drift"> 确认以本地事实源覆盖远程漂移
+    </label>
+    <pre class="agent-preview" id="publish-preview"></pre>
+    <p class="form-error" id="publish-error" role="alert" hidden></p>
+    <div class="form-actions">
+      <button class="button secondary" id="cancel-publish" type="button">取消</button>
+      <button class="button primary" id="confirm-publish" type="button">确认发布 / 同步</button>
     </div>
   </dialog>
 

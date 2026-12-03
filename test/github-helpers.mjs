@@ -9,7 +9,7 @@ export async function makeFakeGithub(t, issues) {
   const fixturePath = join(directory, "fixture.json");
   await writeFile(fixturePath, JSON.stringify({ issues }), "utf8");
   await writeFile(scriptPath, `
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 const args = process.argv.slice(2);
 const mode = process.env.FAKE_GH_MODE || "success";
@@ -29,7 +29,7 @@ if (mode === "invalid-shape") {
 }
 const fixture = JSON.parse(await readFile(process.env.FAKE_GH_FIXTURE, "utf8"));
 if (args[0] === "issue" && args[1] === "list") {
-  console.log(JSON.stringify(fixture.issues.map(({ number, title, url, state }) => ({ number, title, url, state }))));
+  console.log(JSON.stringify(fixture.issues.map(({ number, title, body, url, state }) => ({ number, title, body: body || "", url, state }))));
   process.exit(0);
 }
 if (args[0] === "issue" && args[1] === "view") {
@@ -43,6 +43,31 @@ if (args[0] === "issue" && args[1] === "view") {
   }
   const response = mode === "invalid-state" ? { ...issue, state: "PENDING" } : issue;
   console.log(JSON.stringify(response));
+  process.exit(0);
+}
+if (args[0] === "issue" && args[1] === "create") {
+  const title = args[args.indexOf("--title") + 1] || "";
+  const body = args[args.indexOf("--body") + 1] || "";
+  const number = fixture.issues.reduce((highest, item) => Math.max(highest, item.number + 1), 100);
+  const url = "https://github.com/example/repo/issues/" + number;
+  fixture.issues.push({ number, title, body, url, state: "OPEN" });
+  await writeFile(process.env.FAKE_GH_FIXTURE, JSON.stringify(fixture), "utf8");
+  console.log(JSON.stringify({ number, title, body, url, state: "OPEN" }));
+  process.exit(0);
+}
+if (args[0] === "issue" && args[1] === "edit") {
+  const number = Number(args[2]);
+  const issue = fixture.issues.find((item) => item.number === number);
+  if (!issue) {
+    console.error("issue not found");
+    process.exit(1);
+  }
+  const titleIndex = args.indexOf("--title");
+  const bodyIndex = args.indexOf("--body");
+  if (titleIndex !== -1) issue.title = args[titleIndex + 1] || "";
+  if (bodyIndex !== -1) issue.body = args[bodyIndex + 1] || "";
+  await writeFile(process.env.FAKE_GH_FIXTURE, JSON.stringify(fixture), "utf8");
+  console.log(JSON.stringify(issue));
   process.exit(0);
 }
 console.error("unexpected gh arguments: " + args.join(" "));

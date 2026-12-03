@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { DomainError, RequirementStore } from "./store.mjs";
 import { isGithubRequirement } from "./github-mapping.mjs";
+import { redactText } from "./redact.mjs";
 
 export class GithubImporter {
   /** @param {string} cwd @param {RequirementStore} [store] */
@@ -29,6 +31,164 @@ export class GithubImporter {
     if (issue.number !== number) invalidResponse();
     return this.store.importGithubIssue(issue);
   }
+
+  /** @param {string} id */
+  async previewPublish(id) {
+    const requirement = await this.store.get(id);
+    const built = buildGithubPayload(requirement);
+    const marker = `<!-- vibe-requirement: ${requirement.id} -->`;
+
+    if (!requirement.remote) {
+      const issues = await runGithub(["issue", "list", "--state", "all", "--limit", "100", "--json", "number,title,body,url,state"]);
+      if (!Array.isArray(issues)) invalidResponse();
+      const existing = /** @type {any[]} */ (issues)
+        .map((item) => validateIssueDetail({ ...item, body: typeof item.body === "string" ? item.body : "" }))
+        .find((item) => item.body.includes(marker));
+      if (existing) {
+        return {
+          action: /** @type {const} */ ("link-and-update"),
+          remoteIssue: existing,
+          payload: built.payload,
+          mapping: built.mapping,
+          sensitiveFindings: built.sensitiveFindings,
+          diff: buildDiff(existing, built.payload),
+          drift: false,
+          payloadHash: built.payloadHash,
+        };
+      }
+      return {
+        action: /** @type {const} */ ("create"),
+        remoteIssue: null,
+        payload: built.payload,
+        mapping: built.mapping,
+        sensitiveFindings: built.sensitiveFindings,
+        diff: buildDiff(null, built.payload),
+        drift: false,
+        payloadHash: built.payloadHash,
+      };
+    }
+
+    const remoteIssue = validateIssueDetail(
+      await runGithub(["issue", "view", String(requirement.remote.number), "--json", "number,title,body,url,state"]),
+    );
+    if (remoteIssue.number !== requirement.remote.number) invalidResponse();
+    const remoteHash = contentHash(remoteIssue.title, remoteIssue.body, remoteIssue.state);
+    const drift = Boolean(requirement.remote.lastSyncedHash && remoteHash !== requirement.remote.lastSyncedHash);
+    return {
+      action: /** @type {const} */ ("update"),
+      remoteIssue,
+      payload: built.payload,
+      mapping: built.mapping,
+      sensitiveFindings: built.sensitiveFindings,
+      diff: buildDiff(remoteIssue, built.payload),
+      drift,
+      payloadHash: built.payloadHash,
+    };
+  }
+
+  /**
+   * @param {string} id
+   * @param {{expectedRevision: number, actor?: string, confirmed?: boolean, overwriteDrift?: boolean, reason?: string}} input
+   */
+  async publish(id, input) {
+    if (input.actor !== "user" || input.confirmed !== true) {
+      throw new DomainError("APPROVAL_REQUIRED", "Publishing to GitHub requires explicit user confirmation", 403);
+    }
+    const before = await this.store.get(id);
+    if (before.externalModified) {
+      throw new DomainError("REVISION_CONFLICT", "Requirement content changed outside the tracked revision", 409, { requirement: before });
+    }
+    if (!Number.isSafeInteger(input.expectedRevision)) {
+      throw new DomainError("VALIDATION_ERROR", "expectedRevision is required", 400);
+    }
+    if (input.expectedRevision !== before.revision) {
+      throw new DomainError("REVISION_CONFLICT", "Requirement has changed since it was read", 409, { requirement: before });
+    }
+    const preview = await this.previewPublish(id);
+    if (preview.drift && input.overwriteDrift !== true) {
+      throw new DomainError("REMOTE_DRIFT", "Remote GitHub issue changed since last sync; confirm overwriteDrift to proceed", 409, { preview });
+    }
+    const now = new Date().toISOString();
+    let remoteIssue;
+    if (preview.action === "create") {
+      const created = await runGithub(["issue", "create", "--title", preview.payload.title, "--body", preview.payload.body]);
+      remoteIssue = validateIssueDetail(created);
+    } else {
+      const number = /** @type {{number: number}} */ (preview.remoteIssue).number;
+      const edited = await runGithub(["issue", "edit", String(number), "--title", preview.payload.title, "--body", preview.payload.body]);
+      remoteIssue = validateIssueDetail(edited);
+    }
+    const remote = {
+      provider: /** @type {const} */ ("github"),
+      number: remoteIssue.number,
+      url: remoteIssue.url,
+      state: remoteIssue.state,
+      importedAt: before.remote?.importedAt || now,
+      syncedAt: now,
+      lastSyncedHash: contentHash(remoteIssue.title, remoteIssue.body, remoteIssue.state),
+    };
+    const requirement = await this.store.saveRemoteMapping(id, remote, {
+      expectedRevision: input.expectedRevision,
+      actor: "user",
+      reason: input.reason || "",
+      eventType: preview.action === "create" ? "requirement.published" : "requirement.synced",
+    });
+    return { requirement, remoteIssue, action: preview.action, driftOverwritten: preview.drift };
+  }
+}
+
+/** @param {import("./store.mjs").Requirement} requirement */
+function buildGithubPayload(requirement) {
+  const rawTitle = requirement.title;
+  const rawBody = [
+    `<!-- vibe-requirement: ${requirement.id} -->`,
+    `## Status`,
+    `- Local ID: ${requirement.id}`,
+    `- Local State: ${requirement.state}`,
+    `- Reopened: ${requirement.reopened ? "yes" : "no"}`,
+    `- Blocked: ${requirement.blocked ? `yes (${requirement.blockedReason})` : "no"}`,
+    "",
+    "## Problem",
+    requirement.problem.trim(),
+    ...(requirement.acceptanceCriteria.length ? ["", "## Acceptance Criteria", ...requirement.acceptanceCriteria.map((item) => `- ${item}`)] : []),
+    ...(requirement.nonGoals.length ? ["", "## Non-Goals", ...requirement.nonGoals.map((item) => `- ${item}`)] : []),
+    ...(requirement.tasks.length ? ["", "## Tasks", ...requirement.tasks.map((task) => `- [${task.state === "done" ? "x" : " "}] ${task.id} ${task.title} (${task.state})`)] : []),
+  ].join("\n");
+
+  const title = redactText(rawTitle);
+  const body = redactText(rawBody);
+  const hasSensitive = title !== rawTitle || body !== rawBody;
+  return {
+    payload: { title, body },
+    mapping: {
+      localId: requirement.id,
+      localState: requirement.state,
+      remoteState: requirement.state === "done" || requirement.state === "archived" ? "CLOSED" : "OPEN",
+      labels: requirement.labels,
+    },
+    sensitiveFindings: {
+      hasSensitive,
+      message: hasSensitive ? "检测到敏感信息并已在预览中脱敏，请确认后再发布。" : "未检测到敏感信息。",
+    },
+    payloadHash: contentHash(title, body),
+  };
+}
+
+/** @param {{title: string, body: string} | null} remote @param {{title: string, body: string}} local */
+function buildDiff(remote, local) {
+  return {
+    titleChanged: !remote || remote.title !== local.title,
+    bodyChanged: !remote || remote.body !== local.body,
+    remoteTitle: remote ? remote.title : null,
+    localTitle: local.title,
+    remoteBody: remote ? remote.body : null,
+    localBody: local.body,
+  };
+}
+
+/** @param {string} title @param {string} body @param {string} [state] */
+function contentHash(title, body, state = "OPEN") {
+  return createHash("sha256").update(JSON.stringify({ title, body, state })).digest("hex");
 }
 
 /** @param {string[]} args */

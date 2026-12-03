@@ -620,6 +620,8 @@ function renderEvents() {
       "feedback.confirmed": "反馈分类已确认",
       "requirement.reopened": "需求已重开",
       "requirement.linked": "已关联新需求",
+      "requirement.published": "已发布到 GitHub",
+      "requirement.synced": "已同步到 GitHub",
     };
     title.textContent = event.type === "requirement.transitioned"
       ? `状态迁移：${event.data?.from || "未知"} → ${event.data?.to || "未知"}`
@@ -1003,6 +1005,65 @@ query("#confirm-feedback", HTMLButtonElement).addEventListener("click", async ()
     showToast(result.createdRequirement ? `已创建关联需求 ${result.createdRequirement.id}` : "反馈分类已确认");
   } catch (error) {
     showAppError(error);
+  }
+});
+
+query("#publish-github", HTMLButtonElement).addEventListener("click", async () => {
+  if (!state.selected) return;
+  const dialog = query("#publish-dialog", HTMLDialogElement);
+  const previewBox = query("#publish-preview", HTMLElement);
+  const sensitiveBox = query("#publish-sensitive", HTMLElement);
+  const driftBox = query("#publish-drift", HTMLElement);
+  const overwriteLabel = query("#publish-overwrite-label", HTMLElement);
+  const overwriteInput = query("#publish-overwrite-drift", HTMLInputElement);
+  const errorBox = query("#publish-error", HTMLElement);
+  errorBox.hidden = true;
+  driftBox.hidden = true;
+  overwriteLabel.hidden = true;
+  overwriteInput.checked = false;
+  sensitiveBox.textContent = "正在计算发布差异与脱敏预览…";
+  previewBox.textContent = "";
+  showDialog(dialog);
+  try {
+    const preview = await request(`/api/requirements/${state.selected.id}/github/preview`);
+    sensitiveBox.textContent = `${preview.action} · 本地状态 ${preview.mapping.localState} → 远程 ${preview.mapping.remoteState} · ${preview.sensitiveFindings.message}`;
+    const diffHeader = preview.diff?.remoteTitle
+      ? `远程标题: ${preview.diff.remoteTitle}\n本地标题: ${preview.payload.title}\n标题变更: ${preview.diff.titleChanged ? "是" : "否"} · 正文变更: ${preview.diff.bodyChanged ? "是" : "否"}\n---\n`
+      : `新建标题: ${preview.payload.title}\n---\n`;
+    previewBox.textContent = `${diffHeader}${preview.payload.body}`;
+    if (preview.drift) {
+      driftBox.hidden = false;
+      overwriteLabel.hidden = false;
+    }
+  } catch (error) {
+    errorBox.hidden = false;
+    errorBox.textContent = error instanceof Error ? error.message : String(error);
+  }
+});
+
+query("#cancel-publish", HTMLButtonElement).addEventListener("click", () => closeDialog(query("#publish-dialog", HTMLDialogElement)));
+query("#confirm-publish", HTMLButtonElement).addEventListener("click", async () => {
+  if (!state.selected) return;
+  const dialog = query("#publish-dialog", HTMLDialogElement);
+  const errorBox = query("#publish-error", HTMLElement);
+  errorBox.hidden = true;
+  try {
+    const result = await request(`/api/requirements/${state.selected.id}/github/publish`, {
+      method: "POST",
+      body: JSON.stringify({
+        expectedRevision: state.selected.revision,
+        actor: "user",
+        confirmed: true,
+        overwriteDrift: query("#publish-overwrite-drift", HTMLInputElement).checked,
+        reason: "HTML 工作台确认发布/同步",
+      }),
+    });
+    closeDialog(dialog);
+    await refresh(state.selected.id);
+    showToast(`已同步到 GitHub Issue #${result.remoteIssue.number}`);
+  } catch (error) {
+    errorBox.hidden = false;
+    errorBox.textContent = error instanceof Error ? error.message : String(error);
   }
 });
 
