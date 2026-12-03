@@ -126,6 +126,7 @@ export class GithubImporter {
       importedAt: before.remote?.importedAt || now,
       syncedAt: now,
       lastSyncedHash: contentHash(remoteIssue.title, remoteIssue.body, remoteIssue.state),
+      ...(before.remote?.lastCommentSyncedAt ? { lastCommentSyncedAt: before.remote.lastCommentSyncedAt } : {}),
     };
     const requirement = await this.store.saveRemoteMapping(id, remote, {
       expectedRevision: input.expectedRevision,
@@ -135,6 +136,36 @@ export class GithubImporter {
     });
     return { requirement, remoteIssue, action: preview.action, driftOverwritten: preview.drift };
   }
+
+  /** @param {string} id */
+  async syncComments(id) {
+    const requirement = await this.store.get(id);
+    if (!requirement.remote) {
+      throw new DomainError("REMOTE_NOT_LINKED", `Requirement ${id} is not linked to a GitHub issue`, 409);
+    }
+    const raw = await runGithub(["issue", "view", String(requirement.remote.number), "--json", "number,comments"]);
+    if (!raw || typeof raw !== "object" || raw.number !== requirement.remote.number || !Array.isArray(raw.comments)) {
+      invalidResponse();
+    }
+    const comments = raw.comments.map(validateComment);
+    return this.store.syncGithubComments(id, comments, { syncedAt: new Date().toISOString() });
+  }
+}
+
+/** @param {any} comment */
+function validateComment(comment) {
+  if (!comment || typeof comment !== "object" || typeof comment.id !== "string" || !comment.id.trim() || typeof comment.body !== "string" || typeof comment.createdAt !== "string") {
+    invalidResponse();
+  }
+  const author = typeof comment.author === "string" ? comment.author : typeof comment.author?.login === "string" ? comment.author.login : "";
+  if (!author.trim()) invalidResponse();
+  return {
+    id: comment.id,
+    author: author.trim(),
+    body: comment.body,
+    createdAt: comment.createdAt,
+    url: validateUrl(comment.url),
+  };
 }
 
 /** @param {import("./store.mjs").Requirement} requirement */

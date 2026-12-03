@@ -23,7 +23,7 @@
  * @property {boolean} reopened
  * @property {string} reopenedReason
  * @property {{id: string, relation: string, feedbackId?: string}[]} relatedRequirements
- * @property {{id: string, body: string, source: string, author: string, classification: string, suggestedClassification?: string, reason?: string, relatedRequirementId?: string, createdAt: string}[]} feedback
+ * @property {{id: string, body: string, source: string, author: string, classification: string, suggestedClassification?: string, reason?: string, relatedRequirementId?: string, remoteCommentId?: string, remoteUrl?: string, remoteCreatedAt?: string, syncedAt?: string, untrusted?: boolean, createdAt: string}[]} feedback
  *
  * @typedef {object} RequirementEvent
  * @property {string} type
@@ -622,6 +622,7 @@ function renderEvents() {
       "requirement.linked": "已关联新需求",
       "requirement.published": "已发布到 GitHub",
       "requirement.synced": "已同步到 GitHub",
+      "feedback.synced": "已同步 GitHub 评论",
     };
     title.textContent = event.type === "requirement.transitioned"
       ? `状态迁移：${event.data?.from || "未知"} → ${event.data?.to || "未知"}`
@@ -885,6 +886,12 @@ function agentSummaryInput() {
 function renderFeedback() {
   const requirement = state.selected;
   if (!requirement) return;
+  const syncCommentsButton = query("#sync-github-comments", HTMLButtonElement);
+  syncCommentsButton.hidden = !requirement.remote;
+  const syncMeta = query("#comment-sync-meta", HTMLElement);
+  const lastSynced = /** @type {{lastCommentSyncedAt?: string} | null} */ (requirement.remote)?.lastCommentSyncedAt;
+  syncMeta.hidden = !lastSynced;
+  syncMeta.textContent = lastSynced ? `上次评论同步：${formatTime(lastSynced)}` : "";
   const banner = query("#reopened-banner", HTMLElement);
   banner.hidden = !requirement.reopened;
   banner.textContent = requirement.reopened ? `已重开：${requirement.reopenedReason || "缺陷反馈触发重开"}` : "";
@@ -926,9 +933,27 @@ function renderFeedback() {
       suggested.textContent = `建议: ${item.suggestedClassification}`;
       header.append(suggested);
     }
+    if (item.untrusted) {
+      const untrusted = document.createElement("span");
+      untrusted.className = "label-badge";
+      untrusted.textContent = "不可信外部数据";
+      header.append(untrusted);
+    }
+    const meta = document.createElement("div");
+    meta.className = "event-meta";
+    meta.textContent = `${item.source} · ${item.author} · ${formatTime(item.remoteCreatedAt || item.createdAt)}${item.syncedAt ? ` · 同步于 ${formatTime(item.syncedAt)}` : ""}`;
     const body = document.createElement("p");
     body.textContent = item.body;
-    card.append(header, body);
+    card.append(header, meta, body);
+    if (item.remoteUrl) {
+      const link = document.createElement("a");
+      link.className = "evidence-link";
+      link.href = item.remoteUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "查看原评论";
+      card.append(link);
+    }
     if (item.classification === "unclassified") {
       const confirmButton = document.createElement("button");
       confirmButton.type = "button";
@@ -955,6 +980,17 @@ function renderFeedback() {
     list.append(card);
   }
 }
+
+query("#sync-github-comments", HTMLButtonElement).addEventListener("click", async () => {
+  if (!state.selected) return;
+  try {
+    const result = await request(`/api/requirements/${state.selected.id}/github/comments/sync`, { method: "POST" });
+    await refresh(state.selected.id);
+    showToast(result.imported.length ? `已同步 ${result.imported.length} 条新评论` : "没有新的 GitHub 评论");
+  } catch (error) {
+    showAppError(error);
+  }
+});
 
 query("#feedback-add-form", HTMLFormElement).addEventListener("submit", async (event) => {
   event.preventDefault();

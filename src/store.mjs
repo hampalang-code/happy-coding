@@ -25,7 +25,7 @@ import { criterionIds, currentCriteriaHash, doneBlockers, verificationEvidenceId
  * @property {number} revision
  * @property {string} createdAt
  * @property {string} updatedAt
- * @property {{provider: "github", number: number, url: string, state: string, importedAt: string, syncedAt?: string, lastSyncedHash?: string} | null} remote
+ * @property {{provider: "github", number: number, url: string, state: string, importedAt: string, syncedAt?: string, lastSyncedHash?: string, lastCommentSyncedAt?: string} | null} remote
  * @property {{id: string, title: string, state: "todo" | "doing" | "blocked" | "done", assignee: string, createdAt: string, updatedAt: string}[]} tasks
  * @property {string[]} labels
  * @property {boolean} blocked
@@ -35,7 +35,7 @@ import { criterionIds, currentCriteriaHash, doneBlockers, verificationEvidenceId
  * @property {boolean} reopened
  * @property {string} reopenedReason
  * @property {{id: string, relation: "spawned-from" | "follow-up" | "related", feedbackId?: string}[]} relatedRequirements
- * @property {{id: string, body: string, source: "local" | "github", author: string, classification: "unclassified" | "discussion" | "defect" | "new-scope", suggestedClassification?: "discussion" | "defect" | "new-scope", confirmedBy?: string, confirmedAt?: string, reason?: string, relatedRequirementId?: string, createdAt: string}[]} feedback
+ * @property {{id: string, body: string, source: "local" | "github", author: string, classification: "unclassified" | "discussion" | "defect" | "new-scope", suggestedClassification?: "discussion" | "defect" | "new-scope", confirmedBy?: string, confirmedAt?: string, reason?: string, relatedRequirementId?: string, remoteCommentId?: string, remoteUrl?: string, remoteCreatedAt?: string, syncedAt?: string, untrusted?: boolean, createdAt: string}[]} feedback
  * @property {string} [sourceHash]
  * @property {boolean} [externalModified]
  */
@@ -447,6 +447,63 @@ export class RequirementStore {
         data: remote,
       };
       return { requirement, event };
+    });
+  }
+
+  /**
+   * @param {string} id
+   * @param {{id: string, author: string, body: string, createdAt: string, url: string}[]} comments
+   * @param {{syncedAt: string, actor?: string}} input
+   */
+  async syncGithubComments(id, comments, input) {
+    await this.init();
+    return this.withLock(async () => {
+      const current = await this.get(id);
+      if (current.externalModified) {
+        throw new DomainError("REVISION_CONFLICT", "Requirement content changed outside the tracked revision", 409, { requirement: current });
+      }
+      if (!current.remote) {
+        throw new DomainError("REMOTE_NOT_LINKED", `Requirement ${id} is not linked to a GitHub issue`, 409);
+      }
+      const existingIds = new Set(current.feedback.map((item) => item.remoteCommentId).filter(Boolean));
+      const incoming = comments.filter((comment) => !existingIds.has(comment.id));
+      if (incoming.length === 0) {
+        return { requirement: current, imported: [], skipped: comments.length };
+      }
+      const previousSource = await readFile(this.requirementPath(id), "utf8");
+      let nextNumber = current.feedback.reduce((highest, item) => Math.max(highest, Number(item.id.slice(3)) + 1), 1);
+      /** @type {Requirement["feedback"]} */
+      const imported = incoming.map((comment) => ({
+        id: `FB-${String(nextNumber++).padStart(3, "0")}`,
+        body: redactText(comment.body),
+        source: "github",
+        author: comment.author,
+        classification: "unclassified",
+        remoteCommentId: comment.id,
+        remoteUrl: comment.url,
+        remoteCreatedAt: comment.createdAt,
+        syncedAt: input.syncedAt,
+        untrusted: true,
+        createdAt: input.syncedAt,
+      }));
+      const updated = {
+        ...current,
+        remote: { ...current.remote, lastCommentSyncedAt: input.syncedAt },
+        feedback: [...current.feedback, ...imported],
+        revision: current.revision + 1,
+        updatedAt: input.syncedAt,
+      };
+      const event = {
+        eventId: randomUUID(),
+        type: "feedback.synced",
+        requirementId: id,
+        revision: updated.revision,
+        actor: input.actor || "github-sync",
+        at: input.syncedAt,
+        data: { count: imported.length, commentIds: imported.map((item) => item.remoteCommentId) },
+      };
+      await this.commit(updated, event, previousSource);
+      return { requirement: updated, imported, skipped: comments.length - imported.length };
     });
   }
 
@@ -1208,7 +1265,7 @@ function parseRemote(value) {
   try {
     if (value === null) return null;
     if (typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid remote");
-    const remote = /** @type {{provider: string, number: number, url: string, state: string, importedAt: string, syncedAt?: string, lastSyncedHash?: string}} */ (value);
+    const remote = /** @type {{provider: string, number: number, url: string, state: string, importedAt: string, syncedAt?: string, lastSyncedHash?: string, lastCommentSyncedAt?: string}} */ (value);
     if (remote.provider !== "github" || !Number.isSafeInteger(remote.number) || remote.number < 1 || !["OPEN", "CLOSED"].includes(remote.state)) throw new Error("Invalid remote");
     const url = new URL(remote.url);
     if (url.protocol !== "https:") throw new Error("Invalid remote URL");
@@ -1221,6 +1278,7 @@ function parseRemote(value) {
       importedAt: remote.importedAt,
       ...(typeof remote.syncedAt === "string" ? { syncedAt: remote.syncedAt } : {}),
       ...(typeof remote.lastSyncedHash === "string" ? { lastSyncedHash: remote.lastSyncedHash } : {}),
+      ...(typeof remote.lastCommentSyncedAt === "string" ? { lastCommentSyncedAt: remote.lastCommentSyncedAt } : {}),
     };
   } catch {
     throw new DomainError("INVALID_REMOTE", "Invalid GitHub remote metadata", 422);

@@ -32,6 +32,7 @@ const feedbackRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/
 const feedbackConfirmRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/feedback/(FB-\\d{3,})/confirm$`);
 const githubPreviewRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/github/preview$`);
 const githubPublishRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/github/publish$`);
+const githubCommentsSyncRoute = new RegExp(`^/api/requirements/(${REQUIREMENT_ID_SOURCE})/github/comments/sync$`);
 
 /** @type {Record<string, [string, string]>} */
 const publicFiles = {
@@ -285,6 +286,12 @@ export async function startHttpServer(options = {}) {
         const result = await github.publish(githubPublishMatch[1], input);
         await index.invalidate();
         return send(response, result.action === "create" ? 201 : 200, result);
+      }
+      const githubCommentsSyncMatch = url.pathname.match(githubCommentsSyncRoute);
+      if (request.method === "POST" && githubCommentsSyncMatch) {
+        const result = await github.syncComments(githubCommentsSyncMatch[1]);
+        if (result.imported.length > 0) await index.invalidate();
+        return send(response, 200, result);
       }
       return send(response, 404, { error: { code: "NOT_FOUND", message: "Route not found" } });
     } catch (error) {
