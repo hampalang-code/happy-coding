@@ -62,7 +62,7 @@ test("三栏极简工作台支持项目级数据、左栏增删改、中栏四�
               rec: { option: "A", why: "每日反馈闭环最快。" },
             },
           ],
-          requirement: "## 目标\n每天记录 **习惯打卡** 与 `复盘` <script>window.__xss=1</script>",
+          requirement: "## 目标\n每天记录 **习惯打卡** 与 `复盘` <script>window.__xss=1</script>\n\n| 模块 | 状态 |\n| --- | --- |\n| 打卡 | **完成** |\n| 复盘 | `计划中` |",
           design: "## 设计\n本地 JSON 存储",
           plan: "## 计划\n1. 页面\n2. 存储",
           tasks: [{ id: "t-1", title: "搭建列表", status: "doing" }],
@@ -112,8 +112,10 @@ test("三栏极简工作台支持项目级数据、左栏增删改、中栏四�
     // 切到 1. 需求：默认展示 Markdown 渲染预览且防 XSS，点编辑切到文本框
     await page.click('[data-tab="requirement"]');
     assert.equal(await page.locator("#doc-preview h2").textContent(), "目标");
-    assert.equal(await page.locator("#doc-preview strong").textContent(), "习惯打卡");
-    assert.equal(await page.locator("#doc-preview code").textContent(), "复盘");
+    assert.equal(await page.locator("#doc-preview strong").first().textContent(), "习惯打卡");
+    assert.equal(await page.locator("#doc-preview code").first().textContent(), "复盘");
+    assert.equal(await page.locator("#doc-preview table th").count(), 2);
+    assert.equal(await page.locator("#doc-preview table tbody tr").count(), 2);
     assert.equal(await page.evaluate(() => Boolean(/** @type {any} */ (window).__xss)), false);
     await page.click("#toggle-edit-mode");
     assert.equal(await page.locator("#doc-editor").isVisible(), true);
