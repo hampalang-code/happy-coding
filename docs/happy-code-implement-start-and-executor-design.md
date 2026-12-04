@@ -4,6 +4,11 @@
 
 happy-code 的 Implement 阶段现在只有一个样子：任务清单一经批准就立刻开工，写代码、审查、收敛检查全都由主 agent 一个人做。这次改动让用户在批准任务清单之前先选两件事——**执行者**（主 agent 还是 subagent）和**启动方式**（批准后自动开始，还是等用户手动点「开始实现」）——并且把 Review 和 Converge 的检查交给独立的 subagent。执行者是 subagent 时，主 agent 只负责**编排**：每个任务派一个 subagent，互不依赖的任务并行（最多 3 个），各自在独立的 git worktree 里按 TDD 完成，再由主 agent逐个合并成一个提交落回当前分支；失败、超时或合并冲突的任务回到待办，这一批结束后由主 agent 串行重做。审查 subagent 只出报告，主 agent 对每条发现逐条核实并附上意见，但一条都不删。手动模式下，每一次进入 Implement（包括审查要改和收敛缺口追加的任务之后）都要用户点「开始实现」；做不到隔离派发的环境自动降级，并在页面上标明哪里的把关变弱了。交互原型见 [happy-code-implement-start-and-executor-visual.html](happy-code-implement-start-and-executor-visual.html)。
 
+> **以规格为准**：本文是访谈时的设计记录。发布规格（GitHub Issue #15）时做了两处修正，实现以规格为准：
+>
+> 1. `implement` 与 `defaults` **完全由服务端从页面事件推导**，Agent 不能写。下文「落地设计」里“由主 agent 在收到批准时写入”的说法已作废；这样手动启动的门禁无法被 Agent 绕过。
+> 2. worktree、合并、收尾这些会动用户仓库的动作，由 `server.mjs` 的子命令（`dispatch`、`land`、`fail`）执行，而不是下文写的由主 agent 直接运行 git 命令。
+
 ## 术语
 
 - **启动方式**：一条需求的 Implement 是批准后自动开始，还是等用户点「开始实现」。避免说：触发方式、运行模式。

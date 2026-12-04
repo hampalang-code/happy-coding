@@ -197,6 +197,9 @@ executable unit with one seam:
 - The user adjusts titles, status and dependencies in the **5. Task** tab. Those events
   carry `tasks` (the whole list as they see it) and `removedTaskIds`. Mirror them:
   `tasks: [...event.tasks, ...event.removedTaskIds.map((id) => ({ id, delete: true }))]`.
+- **The user also picks who implements.** The tab has an 执行者 option above its buttons for
+  the whole requirement, and one on each task row for that task alone. The events carry the
+  first as `executor` and the second as `assignee` inside `tasks`. See "Who implements".
 - Set `stage: "tasks"` with the list and its checklist, `agent.status: "waiting"`, and
   `wait` for **批准任务清单并进入 Implement**.
 
@@ -214,6 +217,29 @@ ticked nor answered is an open question:
 4. When nothing is open, set `stage: "implement"` and start.
 
 Never tick on the user's behalf, and never write `resolved` with your own assumption.
+
+## Who implements a task
+
+The user chooses; you read. The choice reaches you as data in the state:
+
+- **`implement.executor`** on a requirement is its default executor, `main` or `subagent`.
+  The server derives it from that requirement's latest approval or sync of the task list
+  (`stage.approve` or `stage.send` with `stage: "tasks"`) that carries an `executor`. A
+  requirement with no choice of its own follows the latest choice made before it was created,
+  so a new one starts on what the user picked last; with no choice before it at all it is
+  `main`. `defaults.executor` is the latest choice anywhere, the one the page offers next;
+  `show` prints it beside the requirement.
+- **`assignee`** on a task overrides the default for that task alone. No `assignee` means
+  "follow the default". Mirror it from the event's `tasks` like any other field; a patch with
+  `assignee: null` drops it again.
+- **Both are the server's.** A patch that carries `implement` or `defaults` is refused whole.
+  Read the executor with `show` before you set the first task to `doing`.
+
+**For now every task is yours.** This version has no way to dispatch a subagent, so a task
+whose executor is `subagent` has nobody to dispatch to. Do it yourself, exactly as a `main`
+task, and never switch silently: before the first such task, post a `thread` message naming
+the tasks the user assigned to a subagent and saying that you are doing them yourself
+because dispatching is not available here.
 
 ## 6. Implement: every task is developed test-first
 
@@ -375,8 +401,8 @@ a fresh go-ahead. The reports stay in the page as history; never rewrite or remo
 | `req.create`, `req.rename`, `req.delete` | left-pane edits | mirror them with `patch`: a new item, its `title`, or `"delete": true` |
 | `grill.send` | one round of answers, `answers: [{ id, option?, text? }]` | answer, ask the next round, `wait` |
 | `grill.finish` | the user ended the interview | write the PRD with its checklist, `stage: "prd"`, `wait` |
-| `stage.send` | edits or feedback on the stage named in `stage`: `content` for a document, `tasks` + `removedTaskIds` for the list, `text` otherwise | apply them, set `agent.handled`, `wait` |
-| `stage.approve` | the user approved the stage named in `stage` | write the next stage, or `"done"` on `converge`; set `agent.handled`; `wait` |
+| `stage.send` | edits or feedback on the stage named in `stage`: `content` for a document, `tasks` + `removedTaskIds` for the list, `text` otherwise; the task list's also carries `executor` | apply them, set `agent.handled`, `wait` |
+| `stage.approve` | the user approved the stage named in `stage`; the task list's also carries `executor` and `tasks` | write the next stage, or `"done"` on `converge`; set `agent.handled`; `wait` |
 | `task.veto` | the user rejected a task's `not-applicable` | write that task's failing test first, then continue |
 | `checklist.answer` | the user answered an open checklist item: `itemId`, `text` | record it as `resolved`, then see "The checklist gate" |
 | `review.decide` | the user's decision on the latest review: `action`, `findingIds` | rework: new tasks and `stage: "implement"`; pass: `stage: "converge"` |
@@ -392,5 +418,7 @@ through a tick.
 - Never write `state.json` with a file-write tool. A patch carries only what changed.
   Questions, checklist items, tasks, reviews and converge reports merge by id; a document
   field replaces the document, so send it whole.
+- `implement` and `defaults` are not yours to write. The server derives them from the page's
+  events on every read, and refuses a patch that carries them.
 - A refused patch changes nothing. Read the error: each one names the rule, and each rule
   is the user's.

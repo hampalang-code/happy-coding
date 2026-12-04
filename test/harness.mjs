@@ -143,6 +143,20 @@ export async function postEvent(url, payload) {
 export const fetchState = async (url) => (await (await fetch(`${url}/api/state`)).json()).state;
 
 /**
+ * A real page on a project with these requirements, opened on `activeId` when given. A page
+ * action that cannot be done fails after 8 s rather than Playwright's 30 s, so a red test is quick.
+ * @param {import("node:test").TestContext} t
+ * @param {{ prefix: string, requirements: unknown[], activeId?: string }} project
+ */
+export async function openPage(t, project) {
+  const ui = await startBrowser(t, project.prefix);
+  ui.page.setDefaultTimeout(8000);
+  await runPatch(ui.cwd, { ...(project.activeId ? { activeId: project.activeId } : {}), requirements: project.requirements });
+  await ui.open();
+  return ui;
+}
+
+/**
  * A real server, a real browser, and one `wait` per page action, for one test. A test needs no
  * try/finally of its own: everything started here is stopped with the test, and a script error
  * raised by the page fails the test.

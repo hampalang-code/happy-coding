@@ -144,6 +144,8 @@
     .composer { padding: 12px 16px; border-top: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; gap: 8px; }
     .composer textarea { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); resize: vertical; }
     .composer-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+    .composer-options { display: flex; align-items: center; justify-content: flex-end; gap: 8px; font-size: 12px; color: var(--muted); }
+    .composer-options select { background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font-size: 12px; }
     .tab-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
     .tab-panel[hidden] { display: none; }
     .panel-bar { padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--panel-2); display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--muted); }
@@ -267,6 +269,14 @@
           </div>
           <div class="composer">
             <textarea id="tasks-reply" rows="2" placeholder="调整任务清单或依赖的说明…"></textarea>
+            <div class="composer-options">
+              <label for="tasks-executor">执行者</label>
+              <select id="tasks-executor" aria-describedby="tasks-executor-hint">
+                <option value="main">主 agent</option>
+                <option value="subagent">subagent</option>
+              </select>
+              <span class="panel-hint" id="tasks-executor-hint">沿用你上一次的选择；单个任务可以在上面单独指定</span>
+            </div>
             <div class="composer-actions">
               <button class="btn" id="tasks-send" type="button">同步任务调整给 Agent</button>
               <button class="btn ok" id="tasks-approve" type="button">批准任务清单并进入 Implement</button>
@@ -278,6 +288,7 @@
         <div class="tab-panel" id="panel-implement" hidden>
           <div class="panel-bar">
             <span id="implement-progress">执行进度：0 / 0</span>
+            <span class="panel-hint" id="implement-executor"></span>
             <span class="panel-hint" id="implement-suite">完整测试：尚未运行</span>
           </div>
           <div class="pane-body" id="implement-body">
@@ -367,6 +378,8 @@
       grill: "访谈", prd: "PRD", design: "设计", spec: "Spec", plan: "Plan",
       tasks: "任务清单", implement: "Implement", review: "Review", converge: "Converge",
     };
+    const EXECUTOR_LABEL = { main: "主 agent", subagent: "subagent" };
+    const DEFAULT_EXECUTOR = "main";
 
     const state = {
       data: { project: "project", agent: { status: "idle", message: "", handled: 0 }, activeId: null, requirements: [] },
@@ -377,6 +390,8 @@
       dirtyDoc: false,
       localTasks: [],
       dirtyTasks: false,
+      // The executor picked on the Task tab but not sent yet, by requirement id.
+      executorChoice: {},
       stagedAnswers: {},
       sentAnswers: {},
       checkDrafts: {},
@@ -633,6 +648,7 @@
         const doneCount = state.localTasks.filter((t) => t.status === "done").length;
         $("tasks-progress").textContent = `任务清单：已完成 ${doneCount} / 共 ${state.localTasks.length} 项`;
         renderTasks();
+        renderTaskOptions(req);
         renderChecklist($("tasks-checklist"), req, { stage: "tasks" });
       } else if (state.activeTab === "implement") {
         renderImplement(req);
@@ -893,6 +909,23 @@
 
     // ---- 5. Task ----
 
+    // Who does a task: its own assignee, else the requirement's default executor.
+    function executorOf(req, task) {
+      return task.assignee || req.implement?.executor || DEFAULT_EXECUTOR;
+    }
+
+    // What the option above the buttons shows: the executor picked but not sent yet, else the
+    // requirement's default, which the server derives.
+    function chosenExecutor(req) {
+      return state.executorChoice[req.id] || req.implement?.executor || DEFAULT_EXECUTOR;
+    }
+
+    // The choices never change, so a render only keeps the selected one in step.
+    function renderTaskOptions(req) {
+      const select = $("tasks-executor");
+      if (document.activeElement !== select) select.value = chosenExecutor(req);
+    }
+
     function tddBadge(task) {
       const badge = el("span", "tdd-badge", task.tdd === "red" ? "红 · 已写出失败测试" : task.tdd === "green" ? "绿 · 测试通过" : "不适用 · 未经测试");
       badge.dataset.tdd = task.tdd;
@@ -980,6 +1013,25 @@
           state.dirtyTasks = true;
         });
         meta.append(deps);
+        // Follows the requirement's executor unless the user picks one for this task alone.
+        const req = currentReq();
+        meta.append(el("span", "", "执行者："));
+        const assignee = document.createElement("select");
+        assignee.dataset.assigneeTask = task.id;
+        assignee.setAttribute("aria-label", `${task.id} 的执行者`);
+        for (const [value, text] of [["", `跟随默认（${EXECUTOR_LABEL[chosenExecutor(req)]}）`], ["main", EXECUTOR_LABEL.main], ["subagent", EXECUTOR_LABEL.subagent]]) {
+          const opt = document.createElement("option");
+          opt.value = value;
+          opt.textContent = text;
+          opt.selected = (task.assignee || "") === value;
+          assignee.append(opt);
+        }
+        assignee.addEventListener("change", () => {
+          // null goes out with the next send: the server then drops the per-task executor.
+          task.assignee = assignee.value || null;
+          state.dirtyTasks = true;
+        });
+        meta.append(assignee);
         if (task.note) meta.append(el("span", "", `说明：${task.note}`));
         row.append(meta);
         list.append(row);
@@ -1000,9 +1052,15 @@
       if (!req) return showToast("请先选择一条需求");
       if (kind === "stage.approve" && !confirmOpenItems(req, "tasks", "任务清单")) return;
       const text = $("tasks-reply").value.trim();
-      if (!(await post({ kind, id: req.id, stage: "tasks", text, ...taskPayload(req) }))) return;
+      const executor = chosenExecutor(req);
+      if (!(await post({ kind, id: req.id, stage: "tasks", text, executor, ...taskPayload(req) }))) return;
       noteUserMessage(req, "tasks", kind === "stage.approve" ? "approve" : "feedback", text || (kind === "stage.approve" ? "已批准「任务清单」" : "已同步任务调整"));
       req.tasks = structuredClone(state.localTasks);
+      // The server derives both from the event. Show them now rather than at the next poll: this
+      // requirement's own executor, and what a requirement created next will start on.
+      req.implement = { ...req.implement, executor };
+      state.data.defaults = { executor };
+      delete state.executorChoice[req.id];
       $("tasks-reply").value = "";
       state.dirtyTasks = false;
       render();
@@ -1036,6 +1094,7 @@
       $("implement-suite").textContent = suite
         ? `完整测试（${suite.command}）：${suite.passed} 通过 / ${suite.failed} 失败`
         : "完整测试：尚未运行";
+      $("implement-executor").textContent = `默认执行者：${EXECUTOR_LABEL[req.implement?.executor || DEFAULT_EXECUTOR]}`;
       renderChecklist($("gate-checklist"), req, { answerable: true });
 
       const list = $("implement-list");
@@ -1062,7 +1121,7 @@
         if (task.tdd) title.append(tddBadge(task));
         row.append(title);
         const deps = (task.dependsOn || []).map((dep) => (byId.has(dep) ? dep : `${dep}（不存在）`));
-        const meta = [deps.length ? `依赖：${deps.join("、")}` : "无依赖"];
+        const meta = [deps.length ? `依赖：${deps.join("、")}` : "无依赖", `执行者：${EXECUTOR_LABEL[executorOf(req, task)]}`];
         if (waiting.length) meta.push(`等待：${waiting.join("、")}`);
         if (task.seam) meta.push(`测试缝：${task.seam}`);
         if (task.note) meta.push(`说明：${task.note}`);
@@ -1269,6 +1328,8 @@
       const created = {
         id, title: title.trim(), stage: "grill", questions: [], prd: "", design: "", spec: "", plan: "",
         checklist: [], tasks: [], reviews: [], convergeReports: [], thread: [],
+        // Until the agent records it: a new requirement starts on the executor chosen last.
+        implement: { executor: state.data.defaults?.executor || DEFAULT_EXECUTOR },
       };
       state.data.requirements.push(created);
       state.selectedId = id;
@@ -1306,6 +1367,13 @@
     $("grill-finish").addEventListener("click", () => sendGrill("grill.finish"));
     $("doc-send").addEventListener("click", () => sendDoc("stage.send"));
     $("doc-approve").addEventListener("click", () => sendDoc("stage.approve"));
+    $("tasks-executor").addEventListener("change", () => {
+      const req = currentReq();
+      if (!req) return;
+      state.executorChoice[req.id] = $("tasks-executor").value;
+      // A row left on "follow the default" now follows a different executor.
+      renderTasks();
+    });
     $("tasks-send").addEventListener("click", () => sendTasks("stage.send"));
     $("tasks-approve").addEventListener("click", () => sendTasks("stage.approve"));
     $("implement-send").addEventListener("click", sendImplement);

@@ -16,19 +16,28 @@ const STAGES = ["grill", "prd", "design", "spec", "plan", "tasks", "implement", 
 const CONVERGE_LOOP_LIMIT = 3;
 /** Events the page owns outright. The server folds them into state.json and never hands them to the agent. */
 const PAGE_ONLY_KINDS = new Set(["checklist.toggle"]);
+/** Who may do a task: the main agent, or a subagent it dispatches. */
+const EXECUTORS = ["main", "subagent"];
+/** Who does a task when nobody chose. */
+const DEFAULT_EXECUTOR = "main";
+/** The allowed executors as a message quotes them. */
+const EXECUTOR_LIST = EXECUTORS.map((executor) => `"${executor}"`).join(" or ");
+/** The events on which the user chooses an executor. Every `executor` field in the state is derived from them. */
+const EXECUTOR_CHOICE_KINDS = new Set(["stage.approve", "stage.send"]);
 
 /**
+ * @typedef {"main" | "subagent"} Executor
  * @typedef {{id: string, round?: number, title: string, body?: string, options?: {k: string, text: string}[], rec?: {option: string, why?: string}, status?: "open" | "answered", answer?: {option?: string, text?: string}}} GrillQuestion
  * @typedef {{id: string, stage: string, text: string, checked: boolean, resolved?: string}} ChecklistItem
- * @typedef {{id: string, title: string, status: "todo" | "doing" | "done", note?: string, seam?: string, dependsOn?: string[], tdd?: "red" | "green" | "not-applicable", tddReason?: string}} TaskItem
+ * @typedef {{id: string, title: string, status: "todo" | "doing" | "done", note?: string, seam?: string, dependsOn?: string[], assignee?: Executor, tdd?: "red" | "green" | "not-applicable", tddReason?: string}} TaskItem
  * @typedef {{command: string, passed: number, failed: number, at: string}} SuiteResult
  * @typedef {{id: string, severity: "high" | "medium" | "low", title: string, detail: string, taskIds?: string[]}} ReviewFinding
  * @typedef {{id: string, at: string, summary: string, findings: ReviewFinding[], decision?: {action: "rework" | "pass", findingIds: string[], at: string}}} ReviewReport
  * @typedef {{id: string, title: string, detail: string, taskIds?: string[]}} ConvergeGap
  * @typedef {{id: string, at: string, verdict: "Converged" | "Not converged", summary: string, gaps: ConvergeGap[]}} ConvergeReport
  * @typedef {{id?: string, who: "user" | "agent", stage?: string, action?: string, text: string, at?: string}} ThreadItem
- * @typedef {{id: string, title: string, stage: string, grillReady?: boolean, questions: GrillQuestion[], prd: string, design: string, spec: string, plan: string, checklist: ChecklistItem[], tasks: TaskItem[], suite?: SuiteResult, reviews: ReviewReport[], convergeReports: ConvergeReport[], loopApproval?: {note: string, afterReport: number}, thread: ThreadItem[], updatedAt: string}} RequirementItem
- * @typedef {{project: string, agent: {status: "idle" | "working" | "waiting", message: string, handled: number, since: string}, activeId: string | null, requirements: RequirementItem[]}} State
+ * @typedef {{id: string, title: string, stage: string, grillReady?: boolean, questions: GrillQuestion[], prd: string, design: string, spec: string, plan: string, checklist: ChecklistItem[], tasks: TaskItem[], suite?: SuiteResult, reviews: ReviewReport[], convergeReports: ConvergeReport[], loopApproval?: {note: string, afterReport: number}, implement?: {executor: Executor}, thread: ThreadItem[], updatedAt: string}} RequirementItem
+ * @typedef {{project: string, agent: {status: "idle" | "working" | "waiting", message: string, handled: number, since: string}, activeId: string | null, requirements: RequirementItem[], defaults?: {executor: Executor}}} State
  */
 
 /** @param {string} dataDir @returns {State} */
@@ -42,8 +51,8 @@ function defaultState(dataDir) {
 }
 
 /**
- * Reads state.json with the page's checklist ticks folded in, so every reader (agent command,
- * page, gate) sees the same thing.
+ * Reads state.json with the page's checklist ticks folded in and the executor fields derived, so
+ * every reader (agent command, page, gate) sees the same thing.
  * @param {string} dataDir @returns {Promise<State>}
  */
 async function readState(dataDir) {
@@ -55,7 +64,8 @@ async function readState(dataDir) {
     if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") state = defaultState(dataDir);
     else throw err;
   }
-  return foldChecklist(migrate(/** @type {State} */ (state)), await readEvents(dataDir));
+  const events = await readEvents(dataDir);
+  return deriveExecutor(foldChecklist(migrate(/** @type {State} */ (state)), events), events);
 }
 
 /** @param {string} dataDir @param {State} state */
@@ -138,10 +148,35 @@ function foldChecklist(state, events) {
   return state;
 }
 
+/**
+ * The executor belongs to the user: it is chosen on the page and arrives as an event. The server
+ * derives it from the events on every read, so there is nothing for the agent to write and nothing
+ * to get wrong. A requirement follows its own latest choice. One that never chose follows the
+ * latest choice made before it was created: a new requirement starts on what the user picked last,
+ * while a requirement that already exists never changes under a choice made for another one.
+ * @param {State} state @param {any[]} events @returns {State}
+ */
+function deriveExecutor(state, events) {
+  const choices = events.filter((e) => e && EXECUTOR_CHOICE_KINDS.has(e.kind) && e.stage === "tasks" && EXECUTORS.includes(e.executor));
+  /** @param {any[]} list @returns {Executor | undefined} */
+  const lastExecutor = (list) => /** @type {Executor | undefined} */ (list.at(-1)?.executor);
+  for (const req of state.requirements) {
+    // A requirement made any other way than in the page has no creation event, so nothing was chosen before it.
+    const createdSeq = events.find((e) => e && e.kind === "req.create" && e.id === req.id)?.seq ?? 0;
+    const own = lastExecutor(choices.filter((e) => e.id === req.id));
+    req.implement = { ...req.implement, executor: own ?? lastExecutor(choices.filter((e) => e.seq < createdSeq)) ?? DEFAULT_EXECUTOR };
+  }
+  state.defaults = { executor: lastExecutor(choices) ?? DEFAULT_EXECUTOR };
+  return state;
+}
+
 /** @param {State} state @param {Record<string, any>} patch @returns {State} */
 function applyPatch(state, patch) {
   const now = new Date().toISOString();
   const next = structuredClone(state);
+  if ("defaults" in patch) {
+    throw new Error("defaults is derived by the server from the page's events and cannot be patched");
+  }
   if (typeof patch.project === "string") next.project = patch.project;
   if (patch.activeId !== undefined) next.activeId = patch.activeId;
   if (patch.agent && typeof patch.agent === "object") {
@@ -164,6 +199,9 @@ function applyPatch(state, patch) {
       }
       if (item.stage !== undefined && !STAGES.includes(item.stage)) {
         throw new Error(`Requirement ${item.id}: unknown stage "${item.stage}". Stages: ${STAGES.join(", ")}`);
+      }
+      if ("implement" in item) {
+        throw new Error(`Requirement ${item.id}: implement is derived by the server from the page's events and cannot be patched`);
       }
       if (idx === -1) {
         if (typeof item.title !== "string" || !item.title.trim()) {
@@ -256,6 +294,9 @@ function assertTasksValid(tasks) {
     if (task.tdd === "not-applicable" && !(typeof task.tddReason === "string" && task.tddReason.trim())) {
       throw new Error(`Task ${task.id}: tddReason is required when tdd is "not-applicable"`);
     }
+    if (task.assignee !== undefined && !EXECUTORS.includes(task.assignee)) {
+      throw new Error(`Task ${task.id}: assignee must be ${EXECUTOR_LIST}`);
+    }
     if (task.status === "done" && task.tdd !== "green" && task.tdd !== "not-applicable") {
       throw new Error(`Task ${task.id} is done but its tests have not passed: set tdd to "green", or to "not-applicable" with a tddReason`);
     }
@@ -283,8 +324,10 @@ function assertTasksValid(tasks) {
 
 /**
  * Tasks merge by id, so one task moves forward (`{ id, status: "doing" }`) or a converge gap is
- * appended without resending the whole list and losing the other tasks' fields. `{ id, delete: true }`
- * removes one. The merged list must still be valid: a dependency whose task is gone rejects the patch.
+ * appended without resending the whole list and losing the other task's fields. `{ id, delete: true }`
+ * removes one; `{ id, assignee: null }` drops the per-task executor, so the task follows the
+ * requirement's default again. The merged list must still be valid: a dependency whose task is
+ * gone rejects the patch.
  * @param {TaskItem[]} current @param {any} incoming @returns {TaskItem[]}
  */
 function mergeTasks(current, incoming) {
@@ -297,11 +340,16 @@ function mergeTasks(current, incoming) {
       if (at !== -1) list.splice(at, 1);
       continue;
     }
+    // `assignee: null` drops the per-task executor, so the task follows the requirement's default again.
+    const { assignee, ...fields } = entry;
     if (at === -1) {
       if (typeof entry.title !== "string" || !entry.title.trim()) throw new Error(`New task ${entry.id} needs a title`);
-      list.push({ status: "todo", ...entry });
+      list.push({ status: "todo", ...fields, ...(assignee ? { assignee } : {}) });
     } else {
-      list[at] = { ...list[at], ...entry };
+      const merged = { ...list[at], ...fields };
+      if (assignee === null) delete merged.assignee;
+      else if (assignee !== undefined) merged.assignee = assignee;
+      list[at] = merged;
     }
   }
   return list;
@@ -504,6 +552,10 @@ async function startServer(dataDir, port) {
         if (body.kind === "checklist.toggle" && (typeof body.id !== "string" || typeof body.itemId !== "string" || typeof body.checked !== "boolean")) {
           return sendJson(res, 400, { error: "checklist.toggle needs id, itemId and checked" });
         }
+        // An executor that is not one would silently count as "no choice": reject it here instead.
+        if (body.executor !== undefined && !EXECUTORS.includes(body.executor)) {
+          return sendJson(res, 400, { error: `executor must be ${EXECUTOR_LIST}` });
+        }
         const event = await appendEvent(dataDir, body);
         return sendJson(res, 201, { event });
       }
@@ -638,7 +690,9 @@ try {
     const filePath = opt(args, "--file");
     const raw = filePath ? await readFile(filePath, "utf8") : await readStdin();
     const patch = JSON.parse(raw);
-    const next = applyPatch(await readState(dataDir), patch);
+    // Derived again after the patch, so a requirement the patch just created is written with its executor too.
+    const [state, events] = await Promise.all([readState(dataDir), readEvents(dataDir)]);
+    const next = deriveExecutor(applyPatch(state, patch), events);
     await writeState(dataDir, next);
     console.log(JSON.stringify({ ok: true, requirements: next.requirements.length, handled: next.agent.handled }));
   } else if (cmd === "poll") {
@@ -667,7 +721,8 @@ try {
     const [state, events] = await Promise.all([readState(dataDir), readEvents(dataDir)]);
     const req = projectThread(state, events).requirements.find((r) => r.id === args[0]);
     if (!req) throw new Error(`No requirement ${args[0] || "(give an id)"}`);
-    console.log(JSON.stringify(req, null, 2));
+    // The remembered default rides along: it is what a requirement created next will start on.
+    console.log(JSON.stringify({ ...req, defaults: state.defaults }, null, 2));
   } else {
     console.log("Usage: node server.mjs <serve|ensure|patch|wait|poll|show> [--dir <path>]");
   }
