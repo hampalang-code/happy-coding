@@ -4,67 +4,57 @@ import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "n
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { chromium } from "@playwright/test";
+import { fetchState, postEvent, runCli, runPatch, serverScript, show, startBrowser, startProjectServer, tempProject } from "./harness.mjs";
 
-const serverScript = fileURLToPath(new URL("../skills/happy-code/server.mjs", import.meta.url));
-
-/** Runs the skill's CLI in `cwd`; settles with stdout, or rejects with stderr. */
-function runCli(cwd, args, input) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [serverScript, ...args], { cwd, stdio: ["pipe", "pipe", "pipe"] });
-    let out = "";
-    let err = "";
-    child.stdout.on("data", (c) => { out += String(c); });
-    child.stderr.on("data", (c) => { err += String(c); });
-    child.once("error", reject);
-    child.once("close", (code) => (code === 0 ? resolve(out) : reject(new Error(err || `exit ${code}`))));
-    child.stdin.end(input ?? "");
-  });
+/** A page on an empty project: the left pane starts with nothing in it. */
+async function emptyProjectPage(t) {
+  const ui = await startBrowser(t, "happy-code-left-pane-");
+  await runPatch(ui.cwd, { project: "个人成长系统", requirements: [] });
+  await ui.open();
+  return ui;
 }
 
-const runPatch = (cwd, patch) => runCli(cwd, ["patch"], JSON.stringify(patch)).then(JSON.parse);
-
-/** The requirement as the page sees it: the user's messages merged into the thread. */
-const show = async (cwd, id) => JSON.parse(await runCli(cwd, ["show", id]));
-
-async function startProjectServer(cwd) {
-  const child = spawn(process.execPath, [serverScript, "serve", "--port", "0"], { cwd, stdio: ["ignore", "pipe", "pipe"] });
-  const info = await new Promise((resolve, reject) => {
-    let out = "";
-    child.stdout.on("data", (c) => {
-      out += String(c);
-      const nl = out.indexOf("\n");
-      if (nl !== -1) resolve(JSON.parse(out.slice(0, nl)));
-    });
-    child.once("error", reject);
-  });
-  return { ...info, stop: () => child.kill("SIGKILL") };
+/** The user creates a requirement in the left pane; the agent then records it, as it does on `req.create`. */
+async function newRequirement(ui, title) {
+  ui.promptText = title;
+  const created = await ui.expectPageEvent("新建需求", () => ui.page.click("#add-req"));
+  await runPatch(ui.cwd, { requirements: [{ id: created.id, title: created.title }] });
+  return created;
 }
 
-/** What the page writes to events.jsonl. */
-async function postEvent(url, payload) {
-  const res = await fetch(`${url}/api/event`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  return { status: res.status, body: await res.json() };
-}
+test("左栏：新建需求会通知 Agent", async (t) => {
+  const ui = await emptyProjectPage(t);
 
-const fetchState = async (url) => (await (await fetch(`${url}/api/state`)).json()).state;
+  const created = await newRequirement(ui, "周报邮件");
 
-test("九阶段工作台：访谈逐轮发送、收敛后生成 PRD；清单勾选直达状态；任务依赖；Implement 门禁问答；Review 决定；Converge 循环上限与最终确认", async () => {
-  const cwd = await mkdtemp(join(tmpdir(), "happy-code-ui-"));
-  const waitProcs = [];
-  let server;
-  let browser;
-  let page;
-  // The page polls inside a try/catch, so a script error would otherwise fail silently.
-  const pageErrors = [];
-  // confirm() on approval is only a warning: dismissed unless a step says otherwise.
-  const dialogs = [];
-  let acceptDialogs = false;
+  assert.equal(created.kind, "req.create");
+  assert.equal(created.title, "周报邮件");
+});
+
+test("左栏：新建的需求出现在需求列表里", async (t) => {
+  const ui = await emptyProjectPage(t);
+
+  await newRequirement(ui, "周报邮件");
+  await ui.page.waitForSelector("#req-list .req-item");
+
+  assert.equal(await ui.page.locator("#req-list .req-item .req-title").textContent(), "周报邮件");
+});
+
+test("左栏：新建的需求成为当前需求，停在访谈阶段", async (t) => {
+  const ui = await emptyProjectPage(t);
+
+  await newRequirement(ui, "周报邮件");
+  await ui.page.waitForFunction(() => document.querySelector("#detail-title")?.textContent === "周报邮件", null, { timeout: 8000 });
+
+  assert.deepEqual(
+    [await ui.page.locator("#detail-title").textContent(), await ui.page.locator("#detail-stage").textContent()],
+    ["周报邮件", "当前阶段：0. 访谈"],
+  );
+});
+
+test("九阶段工作台：访谈逐轮发送、收敛后生成 PRD；清单勾选直达状态；任务依赖；Implement 门禁问答；Review 决定；Converge 循环上限与最终确认", async (t) => {
+  const ui = await startBrowser(t, "happy-code-ui-");
+  const { cwd, page, pageErrors, startWait, expectPageEvent, tabSelected, stateEventually } = ui;
   try {
     const patched = await runPatch(cwd, {
       project: "个人成长系统",
@@ -96,58 +86,8 @@ test("九阶段工作台：访谈逐轮发送、收敛后生成 PRD；清单勾�
     assert.equal(patched.ok, true);
     assert.equal(patched.requirements, 1);
 
-    server = await startProjectServer(cwd);
-    // The agent blocks in `wait`; the promise settles with what the page sent.
-    const startWait = (label) => {
-      const proc = spawn(process.execPath, [serverScript, "wait", "--message", "等待你在页面操作", "--timeout", "20000"], {
-        cwd,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      waitProcs.push(proc);
-      let out = "";
-      let err = "";
-      proc.stdout.on("data", (c) => { out += String(c); });
-      proc.stderr.on("data", (c) => { err += String(c); });
-      const done = new Promise((resolve, reject) => {
-        proc.once("close", (code) => (code === 0 ? resolve(JSON.parse(out)) : reject(new Error(`${label}: ${err || `wait exited with ${code}`}`))));
-      });
-      // A wait still pending when the test fails is killed in cleanup; that must not mask the real error.
-      done.catch(() => {});
-      return done;
-    };
-    // One page action, one event back, marked handled the way an agent answers.
-    const expectPageEvent = async (label, action) => {
-      const pending = startWait(label);
-      await action();
-      const result = await pending;
-      await runPatch(cwd, { agent: { handled: result.handledThrough } });
-      return { ...result.latest, seq: result.handledThrough, count: result.events.length };
-    };
-    const stateEventually = async (predicate, what) => {
-      for (let i = 0; i < 50; i += 1) {
-        const state = await fetchState(server.url);
-        if (predicate(state)) return state;
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      return assert.fail(`state never reached: ${what}`);
-    };
-
-    browser = await chromium.launch();
-    page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
-    page.on("pageerror", (err) => pageErrors.push(err.message));
-    page.on("dialog", async (dialog) => {
-      dialogs.push(dialog.message());
-      if (acceptDialogs) await dialog.accept();
-      else await dialog.dismiss();
-    });
-    const tabSelected = (tab) => page.waitForFunction(
-      (name) => document.querySelector(`[data-tab="${name}"]`)?.getAttribute("aria-selected") === "true",
-      tab,
-      { timeout: 8000 },
-    );
-
     const round1Pending = startWait("第 1 轮发送");
-    await page.goto(server.url, { waitUntil: "networkidle" });
+    await ui.open();
     await page.waitForFunction(() => document.querySelector("#agent-card")?.getAttribute("data-status") === "waiting", null, { timeout: 8000 });
     assert.deepEqual(pageErrors, []);
     assert.match(await page.locator("#agent-status-text").textContent(), /等待你的反馈/);
@@ -280,7 +220,7 @@ test("九阶段工作台：访谈逐轮发送、收敛后生成 PRD；清单勾�
     const approvedPrd = await expectPageEvent("#doc-approve", () => page.click("#doc-approve"));
     assert.equal(approvedPrd.kind, "stage.approve");
     assert.equal(approvedPrd.stage, "prd");
-    assert.deepEqual(dialogs, []);
+    assert.deepEqual(ui.dialogs, []);
 
     // 2. 设计
     await runPatch(cwd, {
@@ -306,12 +246,12 @@ test("九阶段工作台：访谈逐轮发送、收敛后生成 PRD；清单勾�
     await tabSelected("spec");
     await page.waitForSelector('[data-check-item="c-spec-1"]');
     assert.equal(await page.locator("#doc-approve").textContent(), "批准 Spec 并进入 Plan");
-    acceptDialogs = true;
+    ui.acceptDialogs = true;
     const approvedSpec = await expectPageEvent("#doc-approve", () => page.click("#doc-approve"));
-    acceptDialogs = false;
+    ui.acceptDialogs = false;
     assert.equal(approvedSpec.stage, "spec");
-    assert.equal(dialogs.length, 1);
-    assert.match(dialogs[0], /1 项未勾选/);
+    assert.equal(ui.dialogs.length, 1);
+    assert.match(ui.dialogs[0], /1 项未勾选/);
 
     // 4. Plan
     await runPatch(cwd, {
@@ -380,12 +320,12 @@ test("九阶段工作台：访谈逐轮发送、收敛后生成 PRD；清单勾�
     assert.equal(vetoed.taskId, "t-3");
     assert.equal(vetoed.tasks.length, 3);
 
-    acceptDialogs = true;
+    ui.acceptDialogs = true;
     const approvedTasks = await expectPageEvent("#tasks-approve", () => page.click("#tasks-approve"));
-    acceptDialogs = false;
+    ui.acceptDialogs = false;
     assert.equal(approvedTasks.kind, "stage.approve");
     assert.equal(approvedTasks.stage, "tasks");
-    assert.equal(dialogs.length, 2);
+    assert.equal(ui.dialogs.length, 2);
 
     // 清单还有未确认项：服务端拦住 Implement
     await assert.rejects(
@@ -596,22 +536,11 @@ test("九阶段工作台：访谈逐轮发送、收敛后生成 PRD；清单勾�
     assert.equal(await page.locator("#req-list .req-item.active .req-stage").textContent(), "已完成");
     assert.equal(await page.locator("#converge-confirm").isVisible(), false);
 
-    assert.equal(dialogs.length, 2);
+    assert.equal(ui.dialogs.length, 2);
     assert.deepEqual(pageErrors, []);
   } catch (err) {
-    // What the page showed when it went wrong: the failing step is otherwise invisible.
-    if (page) {
-      await page.screenshot({ path: join(tmpdir(), "happy-code-fail.png") }).catch(() => {});
-      console.error("toast:", await page.locator("#toast").textContent().catch(() => "?"), "| stage:", await page.locator("#detail-stage").textContent().catch(() => "?"));
-      console.error("agent:", await page.locator("#agent-status-msg").textContent().catch(() => "?"), "| pageErrors:", pageErrors);
-      console.error("dialogs:", JSON.stringify(dialogs));
-    }
+    await ui.diagnose();
     throw err;
-  } finally {
-    if (browser) await browser.close();
-    for (const proc of waitProcs) proc.kill("SIGKILL");
-    if (server) server.stop();
-    await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -727,156 +656,150 @@ test("任务按 id 合并：局部更新不丢字段，可追加、可删除；�
   }
 });
 
-test("审阅清单只能由用户勾选，且不占用 Agent 的事件；Implement 被清单门禁与收敛循环上限拦住，审查与收敛报告是只增的历史", async () => {
-  const cwd = await mkdtemp(join(tmpdir(), "happy-code-checklist-"));
-  let server;
-  try {
-    await runPatch(cwd, {
-      requirements: [{
-        id: "req-1",
-        title: "门禁",
-        stage: "tasks",
-        prd: "## 目标",
-        checklist: [
-          { id: "c-prd-1", stage: "prd", text: "成功指标是「连续打卡 7 天」" },
-          { id: "c-tasks-1", stage: "tasks", text: "T-002 在 T-001 之后" },
-        ],
-        tasks: [
-          { id: "T-001", title: "存储", status: "todo" },
-          { id: "T-002", title: "打卡", status: "todo", dependsOn: ["T-001"] },
-        ],
-      }],
-    });
+test("审阅清单只能由用户勾选，且不占用 Agent 的事件；Implement 被清单门禁与收敛循环上限拦住，审查与收敛报告是只增的历史", async (t) => {
+  const cwd = await tempProject(t, "happy-code-checklist-");
+  await runPatch(cwd, {
+    requirements: [{
+      id: "req-1",
+      title: "门禁",
+      stage: "tasks",
+      prd: "## 目标",
+      checklist: [
+        { id: "c-prd-1", stage: "prd", text: "成功指标是「连续打卡 7 天」" },
+        { id: "c-tasks-1", stage: "tasks", text: "T-002 在 T-001 之后" },
+      ],
+      tasks: [
+        { id: "T-001", title: "存储", status: "todo" },
+        { id: "T-002", title: "打卡", status: "todo", dependsOn: ["T-001"] },
+      ],
+    }],
+  });
 
-    // Agent 不能替用户勾选，也不能凭空造出不完整的清单项或旧阶段名
-    await assert.rejects(
-      runPatch(cwd, { requirements: [{ id: "req-1", checklist: [{ id: "c-prd-1", checked: true }] }] }),
-      /c-prd-1: only the user can tick it/,
-    );
-    await assert.rejects(
-      runPatch(cwd, { requirements: [{ id: "req-1", checklist: [{ id: "c-x", text: "没有阶段" }] }] }),
-      /New checklist item c-x needs a stage and text/,
-    );
-    await assert.rejects(
-      runPatch(cwd, { requirements: [{ id: "req-1", stage: "requirement" }] }),
-      /unknown stage "requirement"/,
-    );
-    await assert.rejects(
-      runPatch(cwd, { requirements: [{ id: "req-1", stage: "implement" }] }),
-      /Checklist not confirmed yet \(c-prd-1, c-tasks-1\): ask the user/,
-    );
+  // Agent 不能替用户勾选，也不能凭空造出不完整的清单项或旧阶段名
+  await assert.rejects(
+    runPatch(cwd, { requirements: [{ id: "req-1", checklist: [{ id: "c-prd-1", checked: true }] }] }),
+    /c-prd-1: only the user can tick it/,
+  );
+  await assert.rejects(
+    runPatch(cwd, { requirements: [{ id: "req-1", checklist: [{ id: "c-x", text: "没有阶段" }] }] }),
+    /New checklist item c-x needs a stage and text/,
+  );
+  await assert.rejects(
+    runPatch(cwd, { requirements: [{ id: "req-1", stage: "requirement" }] }),
+    /unknown stage "requirement"/,
+  );
+  await assert.rejects(
+    runPatch(cwd, { requirements: [{ id: "req-1", stage: "implement" }] }),
+    /Checklist not confirmed yet \(c-prd-1, c-tasks-1\): ask the user/,
+  );
 
-    server = await startProjectServer(cwd);
-    // 用户在页面勾选：只进 events.jsonl，由服务端折入 state
-    assert.equal((await postEvent(server.url, { kind: "checklist.toggle", id: "req-1", stage: "prd", itemId: "c-prd-1", checked: "maybe" })).status, 400);
-    assert.equal((await postEvent(server.url, { kind: "checklist.toggle", id: "req-1", stage: "prd", itemId: "c-prd-1", checked: true })).status, 201);
-    assert.equal((await fetchState(server.url)).requirements[0].checklist[0].checked, true);
-    // 勾选不交给 Agent：poll 为空，wait 等不到它，对话里也没有它
-    assert.deepEqual(JSON.parse(await runCli(cwd, ["poll"])).events, []);
-    await assert.rejects(runCli(cwd, ["wait", "--timeout", "800"]), /WAIT_TIMEOUT/);
-    assert.equal((await fetchState(server.url)).requirements[0].thread.length, 0);
-    // 再勾一次取消
-    await postEvent(server.url, { kind: "checklist.toggle", id: "req-1", stage: "prd", itemId: "c-prd-1", checked: false });
-    assert.equal((await fetchState(server.url)).requirements[0].checklist[0].checked, false);
-    await postEvent(server.url, { kind: "checklist.toggle", id: "req-1", stage: "prd", itemId: "c-prd-1", checked: true });
+  const server = await startProjectServer(cwd, t);
+  // 用户在页面勾选：只进 events.jsonl，由服务端折入 state
+  assert.equal((await postEvent(server.url, { kind: "checklist.toggle", id: "req-1", stage: "prd", itemId: "c-prd-1", checked: "maybe" })).status, 400);
+  assert.equal((await postEvent(server.url, { kind: "checklist.toggle", id: "req-1", stage: "prd", itemId: "c-prd-1", checked: true })).status, 201);
+  assert.equal((await fetchState(server.url)).requirements[0].checklist[0].checked, true);
+  // 勾选不交给 Agent：poll 为空，wait 等不到它，对话里也没有它
+  assert.deepEqual(JSON.parse(await runCli(cwd, ["poll"])).events, []);
+  await assert.rejects(runCli(cwd, ["wait", "--timeout", "800"]), /WAIT_TIMEOUT/);
+  assert.equal((await fetchState(server.url)).requirements[0].thread.length, 0);
+  // 再勾一次取消
+  await postEvent(server.url, { kind: "checklist.toggle", id: "req-1", stage: "prd", itemId: "c-prd-1", checked: false });
+  assert.equal((await fetchState(server.url)).requirements[0].checklist[0].checked, false);
+  await postEvent(server.url, { kind: "checklist.toggle", id: "req-1", stage: "prd", itemId: "c-prd-1", checked: true });
 
-    // 还差一项：记下用户的回答后放行，勾选结果随下一次写入落盘
-    await assert.rejects(
-      runPatch(cwd, { requirements: [{ id: "req-1", stage: "implement" }] }),
-      /Checklist not confirmed yet \(c-tasks-1\)/,
-    );
-    await runPatch(cwd, {
-      requirements: [{ id: "req-1", stage: "implement", checklist: [{ id: "c-tasks-1", resolved: "用户：是的" }], tasks: [{ id: "T-001", status: "doing" }] }],
-    });
-    const saved = JSON.parse(await readFile(join(cwd, ".happy-code", "state.json"), "utf8"));
-    assert.equal(saved.requirements[0].checklist[0].checked, true);
-    assert.equal(saved.requirements[0].checklist[1].resolved, "用户：是的");
-    // 进入 Implement 后，Agent 新增的未确认项同样拦住后续 patch
-    await assert.rejects(
-      runPatch(cwd, { requirements: [{ id: "req-1", checklist: [{ id: "c-impl-1", stage: "implement", text: "导出用 CSV 还是 JSON？" }] }] }),
-      /Checklist not confirmed yet \(c-impl-1\)/,
-    );
+  // 还差一项：记下用户的回答后放行，勾选结果随下一次写入落盘
+  await assert.rejects(
+    runPatch(cwd, { requirements: [{ id: "req-1", stage: "implement" }] }),
+    /Checklist not confirmed yet \(c-tasks-1\)/,
+  );
+  await runPatch(cwd, {
+    requirements: [{ id: "req-1", stage: "implement", checklist: [{ id: "c-tasks-1", resolved: "用户：是的" }], tasks: [{ id: "T-001", status: "doing" }] }],
+  });
+  const saved = JSON.parse(await readFile(join(cwd, ".happy-code", "state.json"), "utf8"));
+  assert.equal(saved.requirements[0].checklist[0].checked, true);
+  assert.equal(saved.requirements[0].checklist[1].resolved, "用户：是的");
+  // 进入 Implement 后，Agent 新增的未确认项同样拦住后续 patch
+  await assert.rejects(
+    runPatch(cwd, { requirements: [{ id: "req-1", checklist: [{ id: "c-impl-1", stage: "implement", text: "导出用 CSV 还是 JSON？" }] }] }),
+    /Checklist not confirmed yet \(c-impl-1\)/,
+  );
 
-    // 收敛循环上限：3 轮未收敛后，回到 Implement 被拒绝
-    const notConverged = (title) => ({ verdict: "Not converged", summary: `${title} 仍缺失`, gaps: [{ title }] });
-    await runPatch(cwd, { requirements: [{ id: "req-1", stage: "converge", convergeReports: [notConverged("A")] }] });
-    await runPatch(cwd, { requirements: [{ id: "req-1", stage: "implement" }] });
-    await runPatch(cwd, { requirements: [{ id: "req-1", stage: "converge", convergeReports: [notConverged("B")] }] });
-    await runPatch(cwd, { requirements: [{ id: "req-1", stage: "implement" }] });
-    await runPatch(cwd, { requirements: [{ id: "req-1", stage: "converge", convergeReports: [notConverged("C")] }] });
-    assert.deepEqual((await show(cwd, "req-1")).convergeReports.map((/** @type {{id: string}} */ r) => r.id), ["C-001", "C-002", "C-003"]);
-    await assert.rejects(
-      runPatch(cwd, { requirements: [{ id: "req-1", stage: "implement" }] }),
-      /converge loop has run 3 rounds without converging/,
-    );
-    // 其它阶段不受影响；同意必须对得上轮数
-    await runPatch(cwd, { requirements: [{ id: "req-1", stage: "review" }] });
-    await assert.rejects(
-      runPatch(cwd, { requirements: [{ id: "req-1", stage: "implement", loopApproval: { note: "继续", afterReport: 2 } }] }),
-      /converge loop has run 3 rounds/,
-    );
-    await runPatch(cwd, { requirements: [{ id: "req-1", stage: "implement", loopApproval: { note: "继续，重点看 C", afterReport: 3 } }] });
-    // 再走一轮仍未收敛：需要新的同意
-    await runPatch(cwd, { requirements: [{ id: "req-1", stage: "converge", convergeReports: [notConverged("D")] }] });
-    await assert.rejects(
-      runPatch(cwd, { requirements: [{ id: "req-1", stage: "implement" }] }),
-      /converge loop has run 4 rounds/,
-    );
+  // 收敛循环上限：3 轮未收敛后，回到 Implement 被拒绝
+  const notConverged = (title) => ({ verdict: "Not converged", summary: `${title} 仍缺失`, gaps: [{ title }] });
+  await runPatch(cwd, { requirements: [{ id: "req-1", stage: "converge", convergeReports: [notConverged("A")] }] });
+  await runPatch(cwd, { requirements: [{ id: "req-1", stage: "implement" }] });
+  await runPatch(cwd, { requirements: [{ id: "req-1", stage: "converge", convergeReports: [notConverged("B")] }] });
+  await runPatch(cwd, { requirements: [{ id: "req-1", stage: "implement" }] });
+  await runPatch(cwd, { requirements: [{ id: "req-1", stage: "converge", convergeReports: [notConverged("C")] }] });
+  assert.deepEqual((await show(cwd, "req-1")).convergeReports.map((/** @type {{id: string}} */ r) => r.id), ["C-001", "C-002", "C-003"]);
+  await assert.rejects(
+    runPatch(cwd, { requirements: [{ id: "req-1", stage: "implement" }] }),
+    /converge loop has run 3 rounds without converging/,
+  );
+  // 其它阶段不受影响；同意必须对得上轮数
+  await runPatch(cwd, { requirements: [{ id: "req-1", stage: "review" }] });
+  await assert.rejects(
+    runPatch(cwd, { requirements: [{ id: "req-1", stage: "implement", loopApproval: { note: "继续", afterReport: 2 } }] }),
+    /converge loop has run 3 rounds/,
+  );
+  await runPatch(cwd, { requirements: [{ id: "req-1", stage: "implement", loopApproval: { note: "继续，重点看 C", afterReport: 3 } }] });
+  // 再走一轮仍未收敛：需要新的同意
+  await runPatch(cwd, { requirements: [{ id: "req-1", stage: "converge", convergeReports: [notConverged("D")] }] });
+  await assert.rejects(
+    runPatch(cwd, { requirements: [{ id: "req-1", stage: "implement" }] }),
+    /converge loop has run 4 rounds/,
+  );
 
-    // 审查报告只能追加；已有报告只接受用户的决定
-    await assert.rejects(
-      runPatch(cwd, { requirements: [{ id: "req-1", stage: "review", reviews: [{ summary: "没有 findings" }] }] }),
-      /Review R-001 needs a findings array/,
-    );
-    await assert.rejects(
-      runPatch(cwd, { requirements: [{ id: "req-1", stage: "review", reviews: [{ findings: [{ severity: "huge", title: "x" }] }] }] }),
-      /R-001: finding 1 severity must be high, medium or low/,
-    );
-    await runPatch(cwd, {
-      requirements: [{
-        id: "req-1",
-        stage: "review",
-        reviews: [{ summary: "两处", findings: [{ severity: "high", title: "空状态缺失", detail: "首次打开没有引导。" }, { title: "缺少测试" }] }],
-      }],
-    });
-    const reviewed = await show(cwd, "req-1");
-    assert.equal(reviewed.reviews[0].id, "R-001");
-    assert.deepEqual(reviewed.reviews[0].findings.map((/** @type {{id: string, severity: string}} */ f) => [f.id, f.severity]), [["R-001-1", "high"], ["R-001-2", "medium"]]);
-    await assert.rejects(
-      runPatch(cwd, { requirements: [{ id: "req-1", reviews: [{ id: "R-001", summary: "改写报告" }] }] }),
-      /Only a decision \{ action: "rework" \| "pass", findingIds: \[\.\.\.] \} may be merged into report R-001/,
-    );
-    await runPatch(cwd, { requirements: [{ id: "req-1", reviews: [{ id: "R-001", decision: { action: "rework", findingIds: ["R-001-1"] } }] }] });
-    const decided = await show(cwd, "req-1");
-    assert.equal(decided.reviews[0].summary, "两处");
-    assert.deepEqual(decided.reviews[0].decision.findingIds, ["R-001-1"]);
-    await assert.rejects(
-      runPatch(cwd, { requirements: [{ id: "req-1", convergeReports: [{ summary: "没有结论" }] }] }),
-      /Converge report C-005: verdict must be "Converged" or "Not converged"/,
-    );
-    await runPatch(cwd, { requirements: [{ id: "req-1", stage: "converge", convergeReports: [{ verdict: "Converged", summary: "全部对齐", gaps: [] }] }] });
-    const converged = await show(cwd, "req-1");
-    assert.equal(converged.convergeReports.length, 5);
-    assert.deepEqual(converged.convergeReports.map((/** @type {{verdict: string}} */ r) => r.verdict), ["Not converged", "Not converged", "Not converged", "Not converged", "Converged"]);
+  // 审查报告只能追加；已有报告只接受用户的决定
+  await assert.rejects(
+    runPatch(cwd, { requirements: [{ id: "req-1", stage: "review", reviews: [{ summary: "没有 findings" }] }] }),
+    /Review R-001 needs a findings array/,
+  );
+  await assert.rejects(
+    runPatch(cwd, { requirements: [{ id: "req-1", stage: "review", reviews: [{ findings: [{ severity: "huge", title: "x" }] }] }] }),
+    /R-001: finding 1 severity must be high, medium or low/,
+  );
+  await runPatch(cwd, {
+    requirements: [{
+      id: "req-1",
+      stage: "review",
+      reviews: [{ summary: "两处", findings: [{ severity: "high", title: "空状态缺失", detail: "首次打开没有引导。" }, { title: "缺少测试" }] }],
+    }],
+  });
+  const reviewed = await show(cwd, "req-1");
+  assert.equal(reviewed.reviews[0].id, "R-001");
+  assert.deepEqual(reviewed.reviews[0].findings.map((/** @type {{id: string, severity: string}} */ f) => [f.id, f.severity]), [["R-001-1", "high"], ["R-001-2", "medium"]]);
+  await assert.rejects(
+    runPatch(cwd, { requirements: [{ id: "req-1", reviews: [{ id: "R-001", summary: "改写报告" }] }] }),
+    /Only a decision \{ action: "rework" \| "pass", findingIds: \[\.\.\.] \} may be merged into report R-001/,
+  );
+  await runPatch(cwd, { requirements: [{ id: "req-1", reviews: [{ id: "R-001", decision: { action: "rework", findingIds: ["R-001-1"] } }] }] });
+  const decided = await show(cwd, "req-1");
+  assert.equal(decided.reviews[0].summary, "两处");
+  assert.deepEqual(decided.reviews[0].decision.findingIds, ["R-001-1"]);
+  await assert.rejects(
+    runPatch(cwd, { requirements: [{ id: "req-1", convergeReports: [{ summary: "没有结论" }] }] }),
+    /Converge report C-005: verdict must be "Converged" or "Not converged"/,
+  );
+  await runPatch(cwd, { requirements: [{ id: "req-1", stage: "converge", convergeReports: [{ verdict: "Converged", summary: "全部对齐", gaps: [] }] }] });
+  const converged = await show(cwd, "req-1");
+  assert.equal(converged.convergeReports.length, 5);
+  assert.deepEqual(converged.convergeReports.map((/** @type {{verdict: string}} */ r) => r.verdict), ["Not converged", "Not converged", "Not converged", "Not converged", "Converged"]);
 
-    // 对话里用户的发言由服务端从事件生成
-    for (const event of [
-      { kind: "stage.approve", id: "req-1", stage: "tasks", tasks: [] },
-      { kind: "checklist.answer", id: "req-1", stage: "implement", itemId: "c-prd-1" },
-      { kind: "review.decide", id: "req-1", stage: "review", action: "pass", findingIds: [] },
-      { kind: "converge.continue", id: "req-1", stage: "converge", rounds: 4 },
-    ]) {
-      assert.equal((await postEvent(server.url, event)).status, 201);
-    }
-    const thread = (await fetchState(server.url)).requirements[0].thread;
-    assert.deepEqual(
-      thread.filter((/** @type {{who: string}} */ m) => m.who === "user").map((/** @type {{text: string}} */ m) => m.text),
-      ["已批准「任务清单」", "确认清单项「c-prd-1」", "审查结论：通过，进入收敛", "要求继续收敛循环"],
-    );
-  } finally {
-    if (server) server.stop();
-    await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  // 对话里用户的发言由服务端从事件生成
+  for (const event of [
+    { kind: "stage.approve", id: "req-1", stage: "tasks", tasks: [] },
+    { kind: "checklist.answer", id: "req-1", stage: "implement", itemId: "c-prd-1" },
+    { kind: "review.decide", id: "req-1", stage: "review", action: "pass", findingIds: [] },
+    { kind: "converge.continue", id: "req-1", stage: "converge", rounds: 4 },
+  ]) {
+    assert.equal((await postEvent(server.url, event)).status, 201);
   }
+  const thread = (await fetchState(server.url)).requirements[0].thread;
+  assert.deepEqual(
+    thread.filter((/** @type {{who: string}} */ m) => m.who === "user").map((/** @type {{text: string}} */ m) => m.text),
+    ["已批准「任务清单」", "确认清单项「c-prd-1」", "审查结论：通过，进入收敛", "要求继续收敛循环"],
+  );
 });
 
 test("旧版数据（requirement 字段与 requirement 阶段）读取时自动迁移为 PRD", async () => {

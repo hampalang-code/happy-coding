@@ -86,7 +86,7 @@ npm test
 npm run typecheck
 ```
 
-`npm test` 使用 Node 自带的测试运行器，其中一条用例通过 Playwright 驱动真实 Chromium 走完九个阶段。
+`npm test` 使用 Node 自带的测试运行器。其中四条用例通过 Playwright 驱动真实 Chromium，共用 `test/harness.mjs` 里的启动、等待与清理；一条走完九个阶段，三条覆盖左栏新建需求。
 
 ## 目录
 
