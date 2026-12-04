@@ -803,8 +803,9 @@ const LOCK_WAIT_MS = 30_000;
 /** Recursion depth of `withLock` in this process: a command that already holds the lock may call `patchState`. */
 let lockDepth = 0;
 
-/** True while the process `pid` can still be signalled, which is how "still running" is asked of it. @param {number} pid */
+/** True while the process `pid` is one that can be running and can still be signalled, which is how "still running" is asked of it. @param {number} pid */
 function isAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -817,6 +818,11 @@ function isAlive(pid) {
  * Runs `critical` while this process holds the project's lock, so two commands that read the state
  * and write it back never lose each other's changes, and two landings never interleave in the main
  * workspace. The lock names its holder; one left behind by a process that is gone is taken over.
+ *
+ * Windows lets another program hold the file open for a moment — an antivirus looking at a file
+ * that was just written, say. A command then waits to take the lock, and is not failed by being
+ * unable to remove it on its way out: what stays behind names a process that is gone, and the
+ * next command takes it over.
  * @param {string} dataDir @param {() => Promise<T>} critical @returns {Promise<T>} @template T
  */
 async function withLock(dataDir, critical) {
@@ -830,14 +836,17 @@ async function withLock(dataDir, critical) {
       break;
     } catch (/** @type {any} */ err) {
       if (err?.code !== "EEXIST") throw err;
-      const holder = Number(await readFile(file, "utf8").catch(() => ""));
-      // A lock nobody holds any more is free: take it, and let the next attempt race for it fairly.
-      if (!isAlive(holder)) {
-        await rm(file, { force: true });
+      // Who holds it. A file that cannot be read is held by another program, and is not ours this moment either.
+      const text = await readFile(file, "utf8").then((raw) => raw, () => null);
+      const holder = text === null ? NaN : Number(text);
+      if (text !== null && !isAlive(holder)) {
+        // A lock nobody holds any more is free: take it, and let the next attempt race for it fairly.
+        await rm(file, { force: true }).catch(() => {});
         continue;
       }
       if (Date.now() > deadline) {
-        throw new CommandError(`Another happy-code command (pid ${holder}) is writing ${dataDir}: wait for it and run this again`, 1);
+        const who = Number.isInteger(holder) ? ` (pid ${holder})` : "";
+        throw new CommandError(`Another happy-code command${who} is writing ${dataDir}: wait for it and run this again`, 1);
       }
       await delay(50);
     }
@@ -847,7 +856,8 @@ async function withLock(dataDir, critical) {
     return await critical();
   } finally {
     lockDepth--;
-    await rm(file, { force: true });
+    // Retried while another program still has the file open; what still stays is taken over as stale.
+    await rm(file, { force: true, recursive: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
   }
 }
 

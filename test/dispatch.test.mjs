@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { gitProject, openPage, postEvent, runCli, runGit, runPatch, show, startProjectServer, tempProject } from "./harness.mjs";
 
@@ -447,6 +449,75 @@ test("锁：同时运行的两条命令先后落盘，谁的改动都不丢", as
 
   const req = await show(cwd, "req-1");
   assert.deepEqual({ title: req.title, thread: req.thread.map((item) => item.text) }, { title: "改过了", thread: ["另一条命令写的"] });
+});
+
+const readable = (file) => readFile(file, "utf8").then(() => true, () => false);
+
+/** Waits until `condition` holds, for up to ten seconds; a condition that never holds fails the test. */
+async function until(condition) {
+  for (let i = 0; i < 200 && !(await condition()); i++) await delay(50);
+  if (!(await condition())) throw new Error("Gave up waiting");
+}
+
+/**
+ * Another program holds `lock` open without sharing for a while, the way one that is looking at
+ * the file does: nobody can read or delete it until it lets go. Resolves once it does hold it.
+ */
+async function holdOpen(t, lock, ms) {
+  const holder = spawn("powershell", ["-NoProfile", "-Command",
+    `$f = [System.IO.File]::Open('${lock}', 'Open', 'ReadWrite', 'None'); Start-Sleep -Milliseconds ${ms}; $f.Close()`], { stdio: "ignore" });
+  t.after(() => holder.kill());
+  await until(async () => !(await readable(lock)));
+}
+
+/** A stand-in test command that notes it ran, then waits to be let go: it keeps a landing inside the project's lock. */
+async function writeWaitingTest(t) {
+  const dir = await tempProject(t, "happy-code-dispatch-tools-");
+  const file = join(dir, "waiting-test.mjs");
+  const started = join(dir, "started");
+  const go = join(dir, "go");
+  await writeFile(file, [
+    "import { appendFileSync, existsSync } from 'node:fs';",
+    "const [started, go] = process.argv.slice(2);",
+    "appendFileSync(started, 'run');",
+    "for (let i = 0; i < 400 && !existsSync(go); i++) await new Promise((done) => setTimeout(done, 50));",
+    "process.exit(existsSync(go) ? 0 : 1);",
+    "",
+  ].join("\n"), "utf8");
+  return { file, started, go };
+}
+
+const windowsOnly = { skip: process.platform !== "win32" ? "靠 Windows 的文件共享语义" : false };
+
+test("锁：锁文件被别的程序占着、一时读不了也删不掉时，命令等它放开，而不是失败", windowsOnly, async (t) => {
+  const cwd = await tempProject(t, "happy-code-dispatch-");
+  await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡" }] });
+  // A stale lock, held open by another program.
+  const lock = join(cwd, ".happy-code", "lock");
+  await writeFile(lock, "2147483647", "utf8");
+  await holdOpen(t, lock, 2500);
+
+  await runPatch(cwd, { requirements: [{ id: "req-1", title: "等到了" }] });
+
+  assert.deepEqual({ title: (await show(cwd, "req-1")).title, lockLeft: existsSync(lock) }, { title: "等到了", lockLeft: false });
+});
+
+test("锁：命令收尾释放锁时文件被别的程序占着，命令不因此失败，剩下的锁由下一条命令接管", windowsOnly, async (t) => {
+  const cwd = await subagentProject(t);
+  const waiting = await writeWaitingTest(t);
+  await runCli(cwd, ["dispatch", "req-1", "t-1"]);
+  await commitInWorktree(cwd, "v2 by subagent\n");
+  // A landing holds the project's lock from before its tests run until after it has marked the task.
+  const lock = join(cwd, ".happy-code", "lock");
+  const landing = runCli(cwd, ["land", "req-1", "t-1", "--", process.execPath, waiting.file, waiting.started, waiting.go]);
+  await until(() => existsSync(waiting.started));
+  await holdOpen(t, lock, 2500);
+  await writeFile(waiting.go, "");
+
+  await landing;
+  await show(cwd, "req-1");
+
+  assert.deepEqual({ status: taskView((await show(cwd, "req-1")).tasks[0]).status, lockLeft: existsSync(lock) }, { status: "done", lockLeft: false });
 });
 
 // ---- 页面缝（#19、#20）----
