@@ -1,7 +1,7 @@
 // Shared helpers for the tests: the skill's command line, its HTTP interface, and a real browser.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,25 +63,56 @@ export async function tempProject(t, prefix) {
   return cwd;
 }
 
-/** A run of the CLI: its result, and the child behind it for a caller that may still have to kill it. */
-/** @typedef {Promise<string> & { child: import("node:child_process").ChildProcessWithoutNullStreams }} CliRun */
+/** A run of a command: its result, and the child behind it for a caller that may still have to kill it. */
+/** @typedef {Promise<string> & { child: import("node:child_process").ChildProcessWithoutNullStreams }} Run */
 
 /**
- * Runs the skill's CLI in `cwd`; settles with stdout, or rejects with stderr.
- * @param {string} cwd @param {string[]} args @param {string} [input] @returns {CliRun}
+ * Runs `command` in `cwd`; settles with stdout, or rejects with stderr, with the exit code on
+ * the error as `exitCode` for a command whose failures are part of its contract.
+ * @param {string} command @param {string[]} args @param {string} cwd @param {string} [input] @returns {Run}
  */
-export function runCli(cwd, args, input) {
-  const child = spawn(process.execPath, [serverScript, ...args], { cwd, stdio: ["pipe", "pipe", "pipe"] });
+function run(command, args, cwd, input) {
+  const child = spawn(command, args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
   const done = new Promise((resolve, reject) => {
     let out = "";
     let err = "";
     child.stdout.on("data", (c) => { out += String(c); });
     child.stderr.on("data", (c) => { err += String(c); });
     child.once("error", reject);
-    child.once("close", (code) => (code === 0 ? resolve(out) : reject(new Error(err || `exit ${code}`))));
+    child.once("close", (code) => {
+      if (code === 0) return resolve(out);
+      const failure = /** @type {Error & { exitCode: number | null }} */ (new Error(err || `exit ${code}`));
+      failure.exitCode = code;
+      reject(failure);
+    });
     child.stdin.end(input ?? "");
   });
   return Object.assign(done, { child });
+}
+
+/** Runs the skill's CLI in `cwd`. @param {string} cwd @param {string[]} args @param {string} [input] @returns {Run} */
+export const runCli = (cwd, args, input) => run(process.execPath, [serverScript, ...args], cwd, input);
+
+/** Runs git in `cwd`. @param {string} cwd @param {string[]} args @returns {Run} */
+export const runGit = (cwd, args) => run("git", args, cwd);
+
+/**
+ * An empty project directory that is a git repository with one commit, as a project has to be
+ * before a task can be dispatched to a subagent. `app.txt` is a file to change and to conflict over.
+ * @param {import("node:test").TestContext} t @param {string} prefix
+ */
+export async function gitProject(t, prefix) {
+  const cwd = await tempProject(t, prefix);
+  await runGit(cwd, ["init", "-b", "main"]);
+  await runGit(cwd, ["config", "user.name", "happy-code test"]);
+  await runGit(cwd, ["config", "user.email", "happy-code@example.invalid"]);
+  // The repository states its own line endings, so a checkout does not depend on the machine's git config.
+  await runGit(cwd, ["config", "core.autocrlf", "false"]);
+  await writeFile(join(cwd, ".gitignore"), ".happy-code/\n", "utf8");
+  await writeFile(join(cwd, "app.txt"), "v1\n", "utf8");
+  await runGit(cwd, ["add", "."]);
+  await runGit(cwd, ["-c", "commit.gpgsign=false", "commit", "-m", "init"]);
+  return cwd;
 }
 
 export const runPatch = (cwd, patch) => runCli(cwd, ["patch"], JSON.stringify(patch)).then(JSON.parse);

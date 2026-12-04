@@ -302,6 +302,7 @@
             <span id="implement-progress">执行进度：0 / 0</span>
             <span class="panel-hint" id="implement-executor"></span>
             <span class="panel-hint" id="implement-start"></span>
+            <span class="panel-hint" id="implement-parallel" hidden></span>
             <span class="panel-hint" id="implement-suite">完整测试：尚未运行</span>
           </div>
           <div class="pane-body" id="implement-body">
@@ -399,6 +400,8 @@
     };
     // Same limit as CONVERGE_LOOP_LIMIT in server.mjs.
     const CONVERGE_LOOP_LIMIT = 3;
+    // Keep in sync with the limit SKILL.md gives the agent.
+    const PARALLEL_LIMIT = 3;
     // Same wording as eventText() in server.mjs, which later replaces the page's local message.
     const STAGE_NAME = {
       grill: "访谈", prd: "PRD", design: "设计", spec: "Spec", plan: "Plan",
@@ -1122,6 +1125,13 @@
       return [...ordered, ...tasks.filter((t) => !placed.has(t.id))];
     }
 
+    // What the row says about a task in progress: who is on it, and for a subagent whether it
+    // works in a worktree of its own. The main agent works in the main workspace anyway.
+    function whoIsOn(task) {
+      if (task.by !== "subagent") return "主 agent · 实现中";
+      return `subagent · 实现中${task.isolated === false ? "（未隔离）" : "（独立 worktree）"}`;
+    }
+
     function renderImplement(req) {
       const body = $("implement-body");
       if (deferRender(body)) return;
@@ -1133,13 +1143,18 @@
         ? `完整测试（${suite.command}）：${suite.passed} 通过 / ${suite.failed} 失败`
         : "完整测试：尚未运行";
       const implement = req.implement || {};
-      $("implement-executor").textContent = `默认执行者：${EXECUTOR_LABEL[implement.executor || DEFAULT_EXECUTOR]}`;
+      const exec = implement.executor || DEFAULT_EXECUTOR;
+      $("implement-executor").textContent = `默认执行者：${EXECUTOR_LABEL[exec]}${exec === "subagent" ? `（并行，最多 ${PARALLEL_LIMIT} 个）` : ""}`;
       $("implement-start").textContent = `启动方式：${START_LABEL[implement.start || DEFAULT_START]}`;
       // Manual and not started yet: nothing moves until the user clicks 开始实现.
       const waitingForStart = req.stage === "implement" && implement.start === "manual" && !implement.started;
       $("implement-wait").hidden = !waitingForStart;
       const startExecutor = $("implement-start-executor");
       if (waitingForStart && document.activeElement !== startExecutor) startExecutor.value = chosenExecutor(req);
+      // How many subagents are at work, against the most there may be at once.
+      const parallel = tasks.filter((t) => t.status === "doing" && t.by === "subagent").length;
+      $("implement-parallel").hidden = parallel === 0;
+      $("implement-parallel").textContent = `并行 ${parallel} / ${PARALLEL_LIMIT}`;
       renderChecklist($("gate-checklist"), req, { answerable: true });
 
       const list = $("implement-list");
@@ -1151,18 +1166,22 @@
       const done = new Set(tasks.filter((t) => t.status === "done").map((t) => t.id));
       const byId = new Map(tasks.map((t) => [t.id, t]));
       const ordered = topoOrder(tasks);
-      // What the agent is on right now, or else the next task that is free to start.
-      const active = ordered.find((t) => t.status === "doing")
-        || ordered.find((t) => t.status !== "done" && (t.dependsOn || []).every((dep) => done.has(dep)));
+      // What the agent is on right now — every task in progress, which with subagents may be
+      // several — or else the next task that is free to start.
+      const atWork = ordered.filter((t) => t.status === "doing");
+      const current = atWork.length ? atWork : ordered.filter((t) => t.status !== "done" && (t.dependsOn || []).every((dep) => done.has(dep))).slice(0, 1);
       ordered.forEach((task, index) => {
         const isDone = task.status === "done";
         const waiting = (task.dependsOn || []).filter((dep) => !done.has(dep));
-        const row = el("div", "impl-row" + (isDone ? " done" : "") + (task === active ? " current" : ""));
+        const row = el("div", "impl-row" + (isDone ? " done" : "") + (current.includes(task) ? " current" : ""));
         row.dataset.implTask = task.id;
         const title = el("div", "impl-title");
         title.append(el("span", "impl-order", `${index + 1}.`), el("strong", "", `${task.id} ${task.title}`));
-        title.append(el("span", "req-stage", isDone ? "已完成" : task.status === "doing" ? "进行中" : "待办"));
-        if (task === active) title.append(el("span", "now-badge", task.status === "doing" ? "正在执行" : "下一个执行"));
+        title.append(el("span", "req-stage", task.status === "doing" ? whoIsOn(task) : task.status === "done" ? "已完成" : "待办"));
+        // Who finished a task, and whether it is a redo, stay visible after the fact.
+        if (task.status === "done") title.append(el("span", "req-stage", `由${task.by === "subagent" ? ` subagent ${task.isolated === false ? "（未隔离）" : ""}` : "主 agent "}完成`));
+        if (task.redo) title.append(el("span", "req-stage", "subagent 失败，主 agent 重做"));
+        if (current.includes(task)) title.append(el("span", "now-badge", task.status === "doing" ? "正在执行" : "下一个执行"));
         if (task.tdd) title.append(tddBadge(task));
         row.append(title);
         const deps = (task.dependsOn || []).map((dep) => (byId.has(dep) ? dep : `${dep}（不存在）`));

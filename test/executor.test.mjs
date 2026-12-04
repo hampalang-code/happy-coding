@@ -278,7 +278,7 @@ test("页面 · 执行者：Implement 面板顶栏显示这条需求的默认执
   await runPatch(ui.cwd, { requirements: [{ id: "req-1", stage: "implement" }] });
   await ui.tabSelected("implement");
 
-  assert.equal(await ui.page.locator("#implement-executor").textContent(), "默认执行者：subagent");
+  assert.equal(await ui.page.locator("#implement-executor").textContent(), "默认执行者：subagent（并行，最多 3 个）");
 });
 
 test("页面 · 执行者：Implement 面板每个任务显示将由谁执行", async (t) => {

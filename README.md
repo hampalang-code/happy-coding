@@ -57,6 +57,9 @@ PRD、设计、Spec、Plan 和任务清单各自带一份 3–6 条的审阅清�
 | `wait` | 阻塞到页面发来新事件，输出 `{ events, latest, handledThrough }`；超时抛 `WAIT_TIMEOUT` |
 | `poll` | 非阻塞地取新事件 |
 | `show <需求 id>` | 输出单条需求，含页面发来的对话 |
+| `dispatch <需求> <任务>` | 为 `subagent` 任务建独立分支与 worktree，并标记进行中 |
+| `land <需求> <任务> -- <测试命令>` | 跑通 worktree 与主工作区测试后 squash 合并、提交并清理；失败退出码 2，被用户改动挡住退出码 3 |
+| `fail <需求> <任务>` | 清理失败任务的 worktree 与分支，退回待办并标明重做 |
 
 ## 数据
 
@@ -76,6 +79,7 @@ PRD、设计、Spec、Plan 和任务清单各自带一份 3–6 条的审阅清�
 - 收敛循环最多自动运行 3 轮，之后要等你明确同意。
 - 执行者只能由你选：`implement.executor` 与 `defaults.executor` 由服务端从你的批准和同步事件推导，Agent 的 patch 写不了；任务的 `assignee` 只能是主 agent 或 subagent。
 - 启动方式只能由你选：`implement.start`、`started`、`enteredAfter` 同样由服务端推导。设为「等我手动开始」的需求，在你点「开始实现」之前任务不会离开待办；每次重新进入 Implement 都要再点一次。
+- subagent 派发与收尾走服务端命令：在独立 worktree 里隔离开发，收尾前在 worktree 和主工作区各跑一次测试，失败或冲突自动清理并标明重做；你的暂存区或重叠的未提交改动会直接挡住收尾（退出码 3），绝不替你 stash 或提交，也永不推送。
 - 审查报告和收敛报告只能追加，已提交的报告只接受你的决定。
 - 旧版数据（`requirement` 字段与阶段）读取时自动迁移为 PRD。
 
@@ -88,7 +92,7 @@ npm test
 npm run typecheck
 ```
 
-`npm test` 使用 Node 自带的测试运行器。其中四条用例通过 Playwright 驱动真实 Chromium，共用 `test/harness.mjs` 里的启动、等待与清理；一条走完九个阶段，三条覆盖左栏新建需求。
+`npm test` 使用 Node 自带的测试运行器，每条用例只断言一件事。页面用例通过 Playwright 驱动真实 Chromium，派发与收尾的用例在真实的临时 git 仓库里跑；启动、等待与清理共用 `test/harness.mjs`。其中一条走完九个阶段。
 
 ## 目录
 

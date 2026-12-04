@@ -26,7 +26,7 @@ stage you set. Every document is Markdown in the field named in the table.
 | 3. Spec | `spec` | `spec` | what and why. No technology | the user approves |
 | 4. Plan | `plan` | `plan` | how: stack, architecture, data, API, components, test seams | the user approves |
 | 5. Task | `tasks` | `tasks` | ordered, independent units derived from the Plan | the user approves |
-| 6. Implement | `implement` | `tasks` | executed one at a time, test-first, behind a checklist gate | you, when everything is green |
+| 6. Implement | `implement` | `tasks` | test-first, behind a checklist gate; main agent serial, subagents parallel up to 3 | you, when everything is green |
 | 7. Review | `review` | `reviews` | you review the code against Spec and Plan | the user: rework, or pass |
 | 8. Converge | `converge` | `convergeReports` | you check the codebase against Spec, Plan and tasks; loop until Converged | you, then the user's **确认完成** |
 
@@ -154,6 +154,10 @@ miss, and the command that runs that one test file:
 The user edits this section and approves it with the Plan. The approved seams are the only
 places a test may be written.
 
+If a fresh git worktree needs setup before tests can run (installing dependencies, copying a
+local env file), add a `## worktree 启动` section right after `## 测试缝` listing those
+commands. Omit it when a worktree works as-is.
+
 ```sh
 node $SKILL/server.mjs patch <<'PATCH'
 {
@@ -237,11 +241,54 @@ The user chooses; you read. The choice reaches you as data in the state:
 - **Both are the server's.** A patch that carries `implement` or `defaults` is refused whole.
   Read the executor with `show` before you set the first task to `doing`.
 
-**For now every task is yours.** This version has no way to dispatch a subagent, so a task
-whose executor is `subagent` has nobody to dispatch to. Do it yourself, exactly as a `main`
-task, and never switch silently: before the first such task, post a `thread` message naming
-the tasks the user assigned to a subagent and saying that you are doing them yourself
-because dispatching is not available here.
+**Dispatching a `subagent` task.** Never improvise git worktree or merge commands: the
+server owns them through three subcommands:
+
+1. Run `node $SKILL/server.mjs dispatch <req-id> <task-id>`. It checks the preconditions,
+   creates a branch and worktree from `HEAD`, marks the task `doing` (`by: "subagent"`,
+   `isolated: true`), and prints `{ worktree, branch, base }`.
+2. If the Plan has a `## worktree 启动` section, run those commands inside `worktree`. If
+   setup fails, run `node $SKILL/server.mjs fail <req-id> <task-id>` and leave the task to
+   redo.
+3. Spawn a subagent with a self-contained brief: the task, the relevant Spec and Plan
+   sections, outputs of completed dependencies it builds on, its approved test seam, the
+   `worktree` path, these rules — work test-first (red then green), touch nothing outside
+   `worktree`, never touch `.happy-code/` state files, never push, commit the finished change
+   on its branch, and leave `worktree` clean — and ask it to report back the test command and
+   result plus the commit SHA.
+4. When the subagent returns:
+   - If it succeeded, run `node $SKILL/server.mjs land <req-id> <task-id> -- <test command>`.
+     It runs the tests in `worktree`, squash-merges onto the current branch, runs the tests in
+     the main workspace, commits `<task-id>: <title>`, removes the worktree and branch, and
+     marks the task `done` (`tdd: "green"`).
+   - If the subagent failed or timed out, run `node $SKILL/server.mjs fail <req-id> <task-id>`.
+   - Exit code `2` from `land` (or `fail`) means the worktree and branch are gone and the task
+     is back to `todo` with `redo: true`. Leave it for the main agent to redo serially after
+     the current batch finishes.
+   - Exit code `3` from `land` means the user has staged changes or uncommitted edits that
+     overlap the merge. Nothing was touched. Stop, post a `thread` message naming the files
+     from stderr, set `agent.status: "waiting"`, and `wait`. **Never run `git stash` and
+     never commit the user's changes for them.**
+   - `Another happy-code command is writing` means a command of yours is still running: wait
+     for it to finish and run this one again.
+5. **Never push.** Only `land` creates a local commit, and only for a `subagent` task.
+
+**Parallelism and ordering.**
+
+- Independent `subagent` tasks whose dependencies are all `done` may run in parallel, up to
+  **3** at a time (or fewer if your environment caps subagents lower).
+- Main-agent tasks always run serially, one at a time, and never while a subagent is running.
+- Tasks marked `redo: true` are redone serially by the main agent after the current parallel
+  batch settles.
+
+**Degraded paths.**
+
+- If `dispatch` refuses because the project is not a git repository (or has no commits yet),
+  do not create a worktree. Run subagent tasks serially in the main workspace, patching
+  `{ id, status: "doing", by: "subagent", isolated: false }`, and tell the user in `thread`.
+- If this environment cannot spawn subagents at all, do those tasks yourself serially as the
+  main agent, and post a `thread` message naming them before the first one so the switch is
+  never silent.
 
 ## A manual start waits for the user
 
@@ -268,7 +315,8 @@ every round, not only of the first.
 
 ## 6. Implement: every task is developed test-first
 
-Tasks run **one at a time, in dependency order**. Never two in parallel.
+Main-agent tasks run **one at a time, in dependency order**; `subagent` tasks follow the
+dispatch and parallelism rules above.
 
 **The loop, one slice at a time.** For each task:
 
