@@ -27,8 +27,8 @@ stage you set. Every document is Markdown in the field named in the table.
 | 4. Plan | `plan` | `plan` | how: stack, architecture, data, API, components, test seams | the user approves |
 | 5. Task | `tasks` | `tasks` | ordered, independent units derived from the Plan | the user approves |
 | 6. Implement | `implement` | `tasks` | test-first, behind a checklist gate; main agent serial, subagents parallel up to 3 | you, when everything is green |
-| 7. Review | `review` | `reviews` | you review the code against Spec and Plan | the user: rework, or pass |
-| 8. Converge | `converge` | `convergeReports` | you check the codebase against Spec, Plan and tasks; loop until Converged | you, then the user's **确认完成** |
+| 7. Review | `review` | `reviews` | a review subagent checks the code against Spec and Plan; you verify each finding and keep them all | the user: rework, or pass |
+| 8. Converge | `converge` | `convergeReports` | a review subagent checks the codebase against Spec, Plan and tasks; you verify each gap; loop until Converged | you, then the user's **确认完成** |
 
 The user reacts in the page; you block in `wait` whenever the next move is theirs.
 
@@ -370,9 +370,29 @@ with the same counts. If anything fails, reopen the responsible task (`"status":
 
 ## 7. Review: the code against the Spec and the Plan
 
-Read the code, not your memory of writing it. Is each Spec acceptance criterion met? Is
-each element of the Plan there? Does each task have a real test at an approved seam? Write
-the findings as a report and set `stage: "review"` in the same patch. The server stamps the
+**A review subagent reviews; you verify.** Once every task is green and the whole suite
+passes, start a subagent that had no part in the implementation, with a brief that stands
+on its own:
+
+- **Where to read**: `node $SKILL/server.mjs show <req-id>` prints the Spec, the Plan and
+  the task list.
+- **What changed**: a range taken from git each time, with nothing to remember. The commits
+  `land` made have a message that starts with a task id and `: ` (`T-004: …`). List them with
+  `git log --reverse --format="%H %s"` and keep the ones whose subject starts with a task id of
+  this requirement; the oldest is the base. The range is `git diff <base>^..HEAD`, plus
+  everything uncommitted in the main workspace (`git status`, `git diff`) — your own tasks are
+  never committed. With no such commit, the range is the uncommitted changes alone; in a project
+  that is not a git repository, it is the whole project. Name the tasks finished since the
+  previous report so the subagent looks there first.
+- **The rules**: it reads the code and may run tests; it changes no file.
+- **What it returns**: JSON and nothing else:
+  `{ "summary": "…", "findings": [ { "severity": "high" | "medium" | "low", "title": "…", "detail": "…", "taskIds": ["T-002"] } ] }`.
+
+Read the code, not your memory of writing it, and check every finding: read the code it
+names, reproduce it when that is cheap. Give each one an `agentNote` — `agree`, or
+`disputed` when it is a false positive — with your reason in `text`. **Keep every finding.**
+The user decides what becomes work, not you. Record the report with
+`"reviewer": "subagent"` and set `stage: "review"` in the same patch. The server stamps the
 report id (`R-001`, `R-002`…) and a finding's id (`R-001-1`…) when you leave it out.
 
 ```sh
@@ -383,10 +403,11 @@ node $SKILL/server.mjs patch <<'PATCH'
     "id": "req-1", "stage": "review",
     "suite": { "command": "npm test", "passed": 41, "failed": 0 },
     "reviews": [{
+      "reviewer": "subagent",
       "summary": "对照 Spec 与 Plan：验收标准 1–4 已实现；今日列表缺少首次打开的引导。",
       "findings": [
-        { "severity": "high", "title": "今日列表没有空状态引导", "detail": "Spec 验收标准 5 要求首次打开时显示引导。" },
-        { "severity": "low", "title": "打卡接口没有重复打卡的测试", "detail": "同一天重复打卡应被拒绝，目前没有测试覆盖。", "taskIds": ["T-002"] }
+        { "severity": "high", "title": "今日列表没有空状态引导", "detail": "Spec 验收标准 5 要求首次打开时显示引导。", "agentNote": { "stance": "agree", "text": "已复现：首次打开是空白页。" } },
+        { "severity": "low", "title": "打卡接口没有重复打卡的测试", "detail": "同一天重复打卡应被拒绝，目前没有测试覆盖。", "taskIds": ["T-002"], "agentNote": { "stance": "disputed", "text": "test/habit.test.mjs 已有重复打卡的用例。" } }
       ]
     }]
   }]
@@ -396,6 +417,10 @@ PATCH
 
 `severity` is `high`, `medium` or `low`. A report with nothing wrong is a report with an
 empty `findings` array. Then `wait`.
+
+**Without a way to start a subagent**, review the code yourself against the same brief and
+record the report with `"reviewer": "main"`. The page shows it as a self-review; say so in a
+`thread` message too, so the weaker check is never silent.
 
 **Only the user turns a finding into work.** The page lists the findings with a tick box
 each, and the user sends `review.decide`:
@@ -421,10 +446,17 @@ each, and the user sends `review.decide`:
 
 ## 8. Converge: the codebase against the Spec, the Plan and the tasks
 
-Check the repository itself, item by item: each acceptance criterion in the Spec, each
-module, table and endpoint in the Plan, each task green with a test at an approved seam.
-Write a report and set `stage: "converge"` in the same patch. The server stamps the id
-(`C-001`, `C-002`…).
+**Converge is a subagent's check too.** Check the repository itself, item by item: each
+acceptance criterion in the Spec, each module, table and endpoint in the Plan, each task
+green with a test at an approved seam. Start a subagent with the same kind of brief as a
+review, and add what a round needs: the previous report's gaps with what was done about
+each, the tasks appended since, and the round number (how many not-converged reports there
+are). It returns JSON and nothing else:
+`{ "verdict": "Converged" | "Not converged", "summary": "…", "gaps": [ { "title": "…", "detail": "…", "taskIds": ["T-005"] } ] }`.
+Verify each gap, give each an `agentNote`, keep them all, and record the report with
+`"reviewer": "subagent"` and `stage: "converge"` in the same patch. The server stamps the id
+(`C-001`, `C-002`…). Without a way to start a subagent, check it yourself, record
+`"reviewer": "main"`, and say so in a `thread` message, as for a self-review.
 
 - **`"verdict": "Not converged"`**: each gap becomes a task in the same patch, and `gaps`
   names them in `taskIds`. Set `stage: "implement"` and run them test-first (after the start
@@ -440,7 +472,7 @@ node $SKILL/server.mjs patch <<'PATCH'
   "agent": { "status": "waiting", "handled": 15, "message": "收敛报告：已收敛，请确认完成" },
   "requirements": [{
     "id": "req-1", "stage": "converge",
-    "convergeReports": [{ "verdict": "Converged", "summary": "Spec 的 5 条验收标准、Plan 的 3 个模块、6 个任务全部有通过的测试。", "gaps": [] }]
+    "convergeReports": [{ "verdict": "Converged", "reviewer": "subagent", "summary": "Spec 的 5 条验收标准、Plan 的 3 个模块、6 个任务全部有通过的测试。", "gaps": [] }]
   }]
 }
 PATCH

@@ -39,10 +39,11 @@ const ERASABLE_TASK_FIELDS = ["assignee", "by", "isolated", "worktree"];
  * @typedef {{id: string, stage: string, text: string, checked: boolean, resolved?: string}} ChecklistItem
  * @typedef {{id: string, title: string, status: "todo" | "doing" | "done", note?: string, seam?: string, dependsOn?: string[], assignee?: Executor, tdd?: "red" | "green" | "not-applicable", tddReason?: string, by?: Executor, redo?: boolean, isolated?: boolean, worktree?: {branch: string, base: string}}} TaskItem
  * @typedef {{command: string, passed: number, failed: number, at: string}} SuiteResult
- * @typedef {{id: string, severity: "high" | "medium" | "low", title: string, detail: string, taskIds?: string[]}} ReviewFinding
- * @typedef {{id: string, at: string, summary: string, findings: ReviewFinding[], decision?: {action: "rework" | "pass", findingIds: string[], at: string}}} ReviewReport
- * @typedef {{id: string, title: string, detail: string, taskIds?: string[]}} ConvergeGap
- * @typedef {{id: string, at: string, verdict: "Converged" | "Not converged", summary: string, gaps: ConvergeGap[]}} ConvergeReport
+ * @typedef {{id: string, severity: "high" | "medium" | "low", title: string, detail: string, taskIds?: string[], agentNote?: AgentNote}} ReviewFinding
+ * @typedef {{id: string, at: string, reviewer: "main" | "subagent", summary: string, findings: ReviewFinding[], decision?: {action: "rework" | "pass", findingIds: string[], at: string}}} ReviewReport
+ * @typedef {{id: string, title: string, detail: string, taskIds?: string[], agentNote?: AgentNote}} ConvergeGap
+ * @typedef {{id: string, at: string, reviewer: "main" | "subagent", verdict: "Converged" | "Not converged", summary: string, gaps: ConvergeGap[]}} ConvergeReport
+ * @typedef {{stance: "agree" | "disputed", text: string}} AgentNote
  * @typedef {{id?: string, who: "user" | "agent", stage?: string, action?: string, text: string, at?: string}} ThreadItem
  * @typedef {{id: string, title: string, stage: string, grillReady?: boolean, questions: GrillQuestion[], prd: string, design: string, spec: string, plan: string, checklist: ChecklistItem[], tasks: TaskItem[], suite?: SuiteResult, reviews: ReviewReport[], convergeReports: ConvergeReport[], loopApproval?: {note: string, afterReport: number}, implement?: {executor: Executor, start: StartMode, started: boolean, enteredAfter: number}, thread: ThreadItem[], updatedAt: string}} RequirementItem
  * @typedef {{project: string, agent: {status: "idle" | "working" | "waiting", message: string, handled: number, since: string}, activeId: string | null, requirements: RequirementItem[], defaults?: {executor: Executor}}} State
@@ -135,6 +136,10 @@ function migrate(state) {
     req.tasks = Array.isArray(req.tasks) ? req.tasks : [];
     req.reviews = Array.isArray(req.reviews) ? req.reviews : [];
     req.convergeReports = Array.isArray(req.convergeReports) ? req.convergeReports : [];
+    // A report saved before there was a reviewer was the main agent's review of its own work.
+    for (const report of [...req.reviews, ...req.convergeReports]) {
+      if (!report.reviewer) report.reviewer = "main";
+    }
     req.thread = Array.isArray(req.thread) ? req.thread : [];
   }
   return state;
@@ -517,6 +522,7 @@ function mergeReports(current, incoming, prefix, now, validate) {
 /** @param {any} entry @param {string} id @param {string} now @returns {ReviewReport} */
 function validateReview(entry, id, now) {
   if (!Array.isArray(entry.findings)) throw new Error(`Review ${id} needs a findings array`);
+  const reviewer = reviewerOf(entry, `Review ${id}`);
   /** @type {ReviewFinding[]} */
   const findings = entry.findings.map((/** @type {any} */ f, /** @type {number} */ index) => {
     if (!f || typeof f.title !== "string" || !f.title.trim()) throw new Error(`Review ${id}: finding ${index + 1} needs a title`);
@@ -528,20 +534,51 @@ function validateReview(entry, id, now) {
       title: f.title.trim(),
       detail: typeof f.detail === "string" ? f.detail : "",
       ...(Array.isArray(f.taskIds) ? { taskIds: f.taskIds.map(String) } : {}),
+      ...agentNoteField(f.agentNote, `Review ${id}: finding ${index + 1}`),
     };
   });
-  return { id, at: now, summary: typeof entry.summary === "string" ? entry.summary : "", findings };
+  return { id, at: now, reviewer, summary: typeof entry.summary === "string" ? entry.summary : "", findings };
 }
 
 /** @param {any} entry @param {string} id @param {string} now @returns {ConvergeReport} */
 function validateConvergeReport(entry, id, now) {
   if (entry.verdict !== "Converged" && entry.verdict !== "Not converged") throw new Error(`Converge report ${id}: verdict must be "Converged" or "Not converged"`);
-  const gaps = (Array.isArray(entry.gaps) ? entry.gaps : []).map((/** @type {any} */ g) => ({
+  const reviewer = reviewerOf(entry, `Converge report ${id}`);
+  const gaps = (Array.isArray(entry.gaps) ? entry.gaps : []).map((/** @type {any} */ g, /** @type {number} */ index) => ({
     title: String(g?.title ?? ""),
     detail: typeof g?.detail === "string" ? g.detail : "",
     ...(Array.isArray(g?.taskIds) ? { taskIds: g.taskIds.map(String) } : {}),
+    ...agentNoteField(g?.agentNote, `Converge report ${id}: gap ${index + 1}`),
   }));
-  return { id, at: now, verdict: entry.verdict, summary: typeof entry.summary === "string" ? entry.summary : "", gaps };
+  return { id, at: now, verdict: entry.verdict, reviewer, summary: typeof entry.summary === "string" ? entry.summary : "", gaps };
+}
+
+/**
+ * Who wrote a report: a subagent that only reports, or by default the main agent reviewing its
+ * own work. The page tells the two apart, so the choice is checked against the two who work here.
+ * Anything but an unset or a valid `reviewer` refuses the whole patch.
+ * @param {any} entry @param {string} name @returns {"main" | "subagent"} */
+function reviewerOf(entry, name) {
+  const reviewer = entry.reviewer === undefined ? "main" : entry.reviewer;
+  if (!EXECUTORS.includes(reviewer)) throw new Error(`${name}: reviewer must be ${EXECUTOR_LIST}`);
+  return reviewer;
+}
+
+/** The stances the main agent may take on a finding or a gap of a review subagent. */
+const STANCES = ["agree", "disputed"];
+
+/**
+ * The main agent's verdict on one finding or gap: it agrees, or it calls the finding a false
+ * positive, and either way it says why. A report keeps every finding, so the note never replaces one.
+ * @param {any} note @param {string} where @returns {{agentNote?: AgentNote}}
+ */
+function agentNoteField(note, where) {
+  if (note === undefined) return {};
+  if (!note || typeof note !== "object" || !STANCES.includes(note.stance)) {
+    throw new Error(`${where} agentNote stance must be ${STANCES.map((stance) => `"${stance}"`).join(" or ")}`);
+  }
+  if (typeof note.text !== "string" || !note.text.trim()) throw new Error(`${where} agentNote needs its reason in text`);
+  return { agentNote: { stance: note.stance, text: note.text.trim() } };
 }
 
 /**

@@ -15,8 +15,8 @@
 | 4. Plan | `plan` | 怎么实现：技术栈、架构、数据模型、API、组件树、测试缝 | 你批准 |
 | 5. Task | `tasks` | 从 Plan 拆出的任务，带依赖、按可执行顺序排列 | 你批准 |
 | 6. Implement | `implement` | 按依赖顺序逐个任务做出来，每个任务先写测试 | Agent，受清单门禁约束 |
-| 7. Review | `review` | Agent 对照 Spec 和 Plan 审查代码，提交报告 | 你决定：要改，或通过 |
-| 8. Converge | `converge` | Agent 对照 Spec、Plan、任务检查代码库；有缺口就补任务回 Implement，直到报告 Converged | Agent 循环，你最终确认 |
+| 7. Review | `review` | 审查 subagent 对照 Spec 和 Plan 审查代码，只出报告；主 agent 逐条核实并附意见 | 你决定：要改，或通过 |
+| 8. Converge | `converge` | 审查 subagent 对照 Spec、Plan、任务检查代码库；主 agent 逐条核实；有缺口就补任务回 Implement，直到报告 Converged | Agent 循环，你最终确认 |
 
 PRD、设计、Spec、Plan 和任务清单各自带一份 3–6 条的审阅清单。批准时有未勾选项只是提醒；进入 Implement 前，每一项都必须由你勾选或回答，否则服务端会拒绝。
 
@@ -80,7 +80,7 @@ PRD、设计、Spec、Plan 和任务清单各自带一份 3–6 条的审阅清�
 - 执行者只能由你选：`implement.executor` 与 `defaults.executor` 由服务端从你的批准和同步事件推导，Agent 的 patch 写不了；任务的 `assignee` 只能是主 agent 或 subagent。
 - 启动方式只能由你选：`implement.start`、`started`、`enteredAfter` 同样由服务端推导。设为「等我手动开始」的需求，在你点「开始实现」之前任务不会离开待办；每次重新进入 Implement 都要再点一次。
 - subagent 派发与收尾走服务端命令：在独立 worktree 里隔离开发，收尾前在 worktree 和主工作区各跑一次测试，失败或冲突自动清理并标明重做；你的暂存区或重叠的未提交改动会直接挡住收尾（退出码 3），绝不替你 stash 或提交，也永不推送。
-- 审查报告和收敛报告只能追加，已提交的报告只接受你的决定。
+- 审查报告和收敛报告只能追加，已提交的报告只接受你的决定。每份报告标明审查者（`reviewer`）：`subagent` 独立审查，缺省是主 agent 自审；主 agent 的核实意见（`agentNote`）只能是「同意」或「认为是误报」并且带理由，取值不对的 patch 整条拒绝。至于「每条发现都附意见、一条都不删」，是 Agent 的规程（写在 SKILL.md 里），服务端不强制；页面上每条发现都带着它的意见列出来，方便你核对。
 - 旧版数据（`requirement` 字段与阶段）读取时自动迁移为 PRD。
 
 ## 开发

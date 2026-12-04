@@ -114,6 +114,8 @@
     .report { padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); margin-bottom: 12px; }
     .report-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
     .report-summary, .finding-detail { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
+    .finding-note { flex: 1 1 100%; margin: 0 0 6px; padding: 6px 10px; border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; background: var(--accent-soft); color: var(--fg); font-size: 13px; }
+    .gap .finding-note { margin: 6px 0 0; }
     .finding { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); margin-bottom: 6px; display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; font-size: 13px; }
     .finding input[type="checkbox"] { width: 16px; height: 16px; margin-top: 3px; flex: 0 0 auto; }
     .severity { padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; flex: 0 0 auto; }
@@ -1209,6 +1211,18 @@
     // ---- 7. Review ----
 
     const SEVERITY = { high: "高", medium: "中", low: "低" };
+    const STANCE_LABEL = { agree: "同意", disputed: "认为是误报" };
+
+    // Who wrote a report: a subagent that only reports, or the main agent on its own work.
+    function reviewerBadge(report) {
+      return el("span", "report-reviewer req-stage", `审查者：${report.reviewer === "subagent" ? "subagent" : "主 agent（自审）"}`);
+    }
+
+    // The main agent's verdict on a finding or a gap, shown under it and never instead of it.
+    function noteNode(item) {
+      if (!item.agentNote) return null;
+      return el("div", "finding-note", `主 agent 意见：${STANCE_LABEL[item.agentNote.stance]} — ${item.agentNote.text}`);
+    }
 
     function renderReview(req) {
       const list = $("review-list");
@@ -1228,7 +1242,7 @@
         const card = el("article", "report");
         card.dataset.reportId = report.id;
         const head = el("div", "report-head");
-        head.append(el("strong", "", `审查报告 ${report.id}`));
+        head.append(el("strong", "", `审查报告 ${report.id}`), reviewerBadge(report));
         head.append(el("span", "req-stage", report.decision
           ? (report.decision.action === "pass" ? "你的决定：通过" : "你的决定：要改")
           : open ? "待你决定：勾选认可的发生，或选择通过" : ""));
@@ -1249,6 +1263,8 @@
           row.append(el("span", `severity sev-${finding.severity}`, SEVERITY[finding.severity] || finding.severity));
           row.append(el("strong", "", finding.title));
           if (finding.detail) row.append(mdNode("finding-detail", finding.detail));
+          const note = noteNode(finding);
+          if (note) row.append(note);
           if (finding.taskIds?.length) row.append(el("span", "req-stage", `涉及任务：${finding.taskIds.join("、")}`));
           card.append(row);
         }
@@ -1294,7 +1310,7 @@
         const head = el("div", "report-head");
         const verdict = el("span", "verdict", report.verdict === "Converged" ? "Converged · 已收敛" : "Not converged · 未收敛");
         verdict.dataset.verdict = report.verdict;
-        head.append(el("strong", "", `收敛报告 ${report.id}`), verdict);
+        head.append(el("strong", "", `收敛报告 ${report.id}`), reviewerBadge(report), verdict);
         card.append(head);
         if (report.summary) card.append(mdNode("report-summary", report.summary));
         if (!report.gaps.length) card.append(el("p", "empty", "没有发现缺口。"));
@@ -1302,6 +1318,8 @@
           const row = el("div", "gap");
           row.append(el("strong", "", gap.title));
           if (gap.detail) row.append(mdNode("finding-detail", gap.detail));
+          const note = noteNode(gap);
+          if (note) row.append(note);
           if (gap.taskIds?.length) row.append(el("span", "req-stage", `已追加为任务：${gap.taskIds.join("、")}`));
           card.append(row);
         }
