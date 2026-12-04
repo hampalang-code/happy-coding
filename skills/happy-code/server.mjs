@@ -10,12 +10,24 @@ import { fileURLToPath } from "node:url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const htmlPath = join(__dirname, "index.html");
 
+/** The pipeline a requirement walks: 访谈 → PRD → 设计 → Spec → Plan → Task → Implement → Review → Converge. */
+const STAGES = ["grill", "prd", "design", "spec", "plan", "tasks", "implement", "review", "converge", "done"];
+/** The converge loop (Converge finds gaps → Implement → Review → Converge) may run this far on its own. */
+const CONVERGE_LOOP_LIMIT = 3;
+/** Events the page owns outright. The server folds them into state.json and never hands them to the agent. */
+const PAGE_ONLY_KINDS = new Set(["checklist.toggle"]);
+
 /**
  * @typedef {{id: string, round?: number, title: string, body?: string, options?: {k: string, text: string}[], rec?: {option: string, why?: string}, status?: "open" | "answered", answer?: {option?: string, text?: string}}} GrillQuestion
- * @typedef {{id: string, title: string, status: "todo" | "doing" | "done", note?: string, seam?: string, tdd?: "red" | "green" | "not-applicable", tddReason?: string}} TaskItem
+ * @typedef {{id: string, stage: string, text: string, checked: boolean, resolved?: string}} ChecklistItem
+ * @typedef {{id: string, title: string, status: "todo" | "doing" | "done", note?: string, seam?: string, dependsOn?: string[], tdd?: "red" | "green" | "not-applicable", tddReason?: string}} TaskItem
  * @typedef {{command: string, passed: number, failed: number, at: string}} SuiteResult
+ * @typedef {{id: string, severity: "high" | "medium" | "low", title: string, detail: string, taskIds?: string[]}} ReviewFinding
+ * @typedef {{id: string, at: string, summary: string, findings: ReviewFinding[], decision?: {action: "rework" | "pass", findingIds: string[], at: string}}} ReviewReport
+ * @typedef {{id: string, title: string, detail: string, taskIds?: string[]}} ConvergeGap
+ * @typedef {{id: string, at: string, verdict: "Converged" | "Not converged", summary: string, gaps: ConvergeGap[]}} ConvergeReport
  * @typedef {{id?: string, who: "user" | "agent", stage?: string, action?: string, text: string, at?: string}} ThreadItem
- * @typedef {{id: string, title: string, stage: "grill" | "requirement" | "design" | "plan" | "tasks" | "done", grillReady?: boolean, questions: GrillQuestion[], requirement: string, design: string, plan: string, tasks: TaskItem[], suite?: SuiteResult, thread: ThreadItem[], updatedAt: string}} RequirementItem
+ * @typedef {{id: string, title: string, stage: string, grillReady?: boolean, questions: GrillQuestion[], prd: string, design: string, spec: string, plan: string, checklist: ChecklistItem[], tasks: TaskItem[], suite?: SuiteResult, reviews: ReviewReport[], convergeReports: ConvergeReport[], loopApproval?: {note: string, afterReport: number}, thread: ThreadItem[], updatedAt: string}} RequirementItem
  * @typedef {{project: string, agent: {status: "idle" | "working" | "waiting", message: string, handled: number, since: string}, activeId: string | null, requirements: RequirementItem[]}} State
  */
 
@@ -29,16 +41,21 @@ function defaultState(dataDir) {
   };
 }
 
-/** @param {string} dataDir @returns {Promise<State>} */
+/**
+ * Reads state.json with the page's checklist ticks folded in, so every reader (agent command,
+ * page, gate) sees the same thing.
+ * @param {string} dataDir @returns {Promise<State>}
+ */
 async function readState(dataDir) {
+  /** @type {any} */
+  let state;
   try {
-    return JSON.parse(await readFile(join(dataDir, "state.json"), "utf8"));
+    state = JSON.parse(await readFile(join(dataDir, "state.json"), "utf8"));
   } catch (err) {
-    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
-      return defaultState(dataDir);
-    }
-    throw err;
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") state = defaultState(dataDir);
+    else throw err;
   }
+  return foldChecklist(migrate(/** @type {State} */ (state)), await readEvents(dataDir));
 }
 
 /** @param {string} dataDir @param {State} state */
@@ -77,6 +94,50 @@ async function appendEvent(dataDir, payload) {
   return event;
 }
 
+/** Events the agent still has to react to: new ones, minus the kinds the page owns. */
+/** @param {{agent?: {handled?: number}}} state @param {any[]} events */
+function pendingEvents(state, events) {
+  return events.filter((e) => e && e.seq > (state.agent?.handled || 0) && !PAGE_ONLY_KINDS.has(e.kind));
+}
+
+/** Older state files named the PRD `requirement`. Fill in what later versions added. Rewritten in memory; the next write persists it. */
+/** @param {State} state @returns {State} */
+function migrate(state) {
+  state.requirements = Array.isArray(state.requirements) ? state.requirements : [];
+  for (const req of state.requirements) {
+    const legacy = /** @type {any} */ (req);
+    if (legacy.stage === "requirement") req.stage = "prd";
+    if (typeof req.prd !== "string") req.prd = typeof legacy.requirement === "string" ? legacy.requirement : "";
+    delete legacy.requirement;
+    req.questions = Array.isArray(req.questions) ? req.questions : [];
+    if (typeof req.design !== "string") req.design = "";
+    if (typeof req.spec !== "string") req.spec = "";
+    if (typeof req.plan !== "string") req.plan = "";
+    req.checklist = Array.isArray(req.checklist) ? req.checklist : [];
+    req.tasks = Array.isArray(req.tasks) ? req.tasks : [];
+    req.reviews = Array.isArray(req.reviews) ? req.reviews : [];
+    req.convergeReports = Array.isArray(req.convergeReports) ? req.convergeReports : [];
+    req.thread = Array.isArray(req.thread) ? req.thread : [];
+  }
+  return state;
+}
+
+/**
+ * A checklist tick belongs to the user, so the page records it in events.jsonl and no agent
+ * turn is spent on it. Fold the ticks in whenever the state is read; the next write persists them.
+ * @param {State} state @param {any[]} events @returns {State}
+ */
+function foldChecklist(state, events) {
+  for (const req of state.requirements) {
+    for (const e of events) {
+      if (!e || e.kind !== "checklist.toggle" || e.id !== req.id) continue;
+      const item = req.checklist.find((c) => c.id === e.itemId);
+      if (item) item.checked = e.checked === true;
+    }
+  }
+  return state;
+}
+
 /** @param {State} state @param {Record<string, any>} patch @returns {State} */
 function applyPatch(state, patch) {
   const now = new Date().toISOString();
@@ -101,12 +162,16 @@ function applyPatch(state, patch) {
         if (next.activeId === item.id) next.activeId = next.requirements[0]?.id || null;
         continue;
       }
+      if (item.stage !== undefined && !STAGES.includes(item.stage)) {
+        throw new Error(`Requirement ${item.id}: unknown stage "${item.stage}". Stages: ${STAGES.join(", ")}`);
+      }
       if (idx === -1) {
         if (typeof item.title !== "string" || !item.title.trim()) {
           throw new Error(`New requirement ${item.id} requires title`);
         }
-        const tasks = Array.isArray(item.tasks) ? item.tasks : [];
-        assertTasksAllowed(tasks);
+        const tasks = mergeTasks([], item.tasks);
+        assertTasksValid(tasks);
+        const checklist = mergeChecklist([], item.checklist);
         /** @type {RequirementItem} */
         const created = {
           id: item.id,
@@ -114,14 +179,20 @@ function applyPatch(state, patch) {
           stage: item.stage || "grill",
           grillReady: Boolean(item.grillReady),
           questions: Array.isArray(item.questions) ? item.questions : [],
-          requirement: typeof item.requirement === "string" ? item.requirement : "",
+          prd: typeof item.prd === "string" ? item.prd : "",
           design: typeof item.design === "string" ? item.design : "",
+          spec: typeof item.spec === "string" ? item.spec : "",
           plan: typeof item.plan === "string" ? item.plan : "",
+          checklist,
           tasks,
           ...suiteField(item.suite, now),
+          reviews: mergeReports([], item.reviews, "R", now, validateReview),
+          convergeReports: mergeReports([], item.convergeReports, "C", now, validateConvergeReport),
+          ...loopApprovalField(item.loopApproval),
           thread: Array.isArray(item.thread) ? item.thread.map((/** @type {ThreadItem} */ m) => ({ ...m, at: m.at || now })) : [],
           updatedAt: now,
         };
+        assertImplementAllowed(created);
         next.requirements.push(created);
         if (!next.activeId) next.activeId = created.id;
       } else {
@@ -138,22 +209,29 @@ function applyPatch(state, patch) {
             else questions[qi] = { ...questions[qi], ...q };
           }
         }
-        const tasks = Array.isArray(item.tasks) ? item.tasks : cur.tasks;
-        assertTasksAllowed(tasks);
-        next.requirements[idx] = {
+        const tasks = mergeTasks(cur.tasks, item.tasks);
+        assertTasksValid(tasks);
+        const updated = {
           ...cur,
           ...(item.title !== undefined ? { title: String(item.title).trim() } : {}),
           ...(item.stage !== undefined ? { stage: item.stage } : {}),
           ...(item.grillReady !== undefined ? { grillReady: Boolean(item.grillReady) } : {}),
           questions,
-          ...(item.requirement !== undefined ? { requirement: String(item.requirement) } : {}),
+          ...(item.prd !== undefined ? { prd: String(item.prd) } : {}),
           ...(item.design !== undefined ? { design: String(item.design) } : {}),
+          ...(item.spec !== undefined ? { spec: String(item.spec) } : {}),
           ...(item.plan !== undefined ? { plan: String(item.plan) } : {}),
+          checklist: mergeChecklist(cur.checklist, item.checklist),
           tasks,
           ...(item.suite === null ? { suite: undefined } : suiteField(item.suite, now)),
+          ...(item.reviews !== undefined ? { reviews: mergeReports(cur.reviews, item.reviews, "R", now, validateReview) } : {}),
+          ...(item.convergeReports !== undefined ? { convergeReports: mergeReports(cur.convergeReports, item.convergeReports, "C", now, validateConvergeReport) } : {}),
+          ...loopApprovalField(item.loopApproval),
           thread: [...cur.thread, ...appended],
           updatedAt: now,
         };
+        assertImplementAllowed(/** @type {RequirementItem} */ (updated));
+        next.requirements[idx] = /** @type {RequirementItem} */ (updated);
       }
     }
   }
@@ -161,11 +239,17 @@ function applyPatch(state, patch) {
 }
 
 /**
- * A task is done only once its tests pass, or it is explicitly exempt with a reason.
+ * Tasks must be finishable: valid TDD state, and dependencies that exist and do not loop.
  * Throwing here rejects the whole patch, so a rejected task never reaches state.json.
  * @param {TaskItem[]} tasks */
-function assertTasksAllowed(tasks) {
+function assertTasksValid(tasks) {
+  const ids = new Set(tasks.map((task) => task.id));
+  if (ids.size !== tasks.length) throw new Error("Task ids must be unique");
   for (const task of tasks) {
+    if (typeof task.id !== "string" || !task.id.trim()) throw new Error("Each task needs an id");
+    if (task.status !== "todo" && task.status !== "doing" && task.status !== "done") {
+      throw new Error(`Task ${task.id}: status must be "todo", "doing" or "done"`);
+    }
     if (task.tdd !== undefined && !["red", "green", "not-applicable"].includes(task.tdd)) {
       throw new Error(`Task ${task.id}: tdd must be "red", "green" or "not-applicable"`);
     }
@@ -175,7 +259,98 @@ function assertTasksAllowed(tasks) {
     if (task.status === "done" && task.tdd !== "green" && task.tdd !== "not-applicable") {
       throw new Error(`Task ${task.id} is done but its tests have not passed: set tdd to "green", or to "not-applicable" with a tddReason`);
     }
+    const deps = task.dependsOn === undefined ? [] : task.dependsOn;
+    if (!Array.isArray(deps) || deps.some((dep) => typeof dep !== "string" || !ids.has(dep))) {
+      throw new Error(`Task ${task.id}: dependsOn must list ids of tasks in this requirement`);
+    }
   }
+  const finished = new Set();
+  const visiting = new Set();
+  /** @param {TaskItem} task @param {string[]} path */
+  const visit = (task, path) => {
+    if (finished.has(task.id)) return;
+    if (visiting.has(task.id)) throw new Error(`Task dependency cycle: ${[...path, task.id].join(" → ")}`);
+    visiting.add(task.id);
+    for (const dep of task.dependsOn || []) {
+      const target = tasks.find((t) => t.id === dep);
+      if (target) visit(target, [...path, task.id]);
+    }
+    visiting.delete(task.id);
+    finished.add(task.id);
+  };
+  for (const task of tasks) visit(task, []);
+}
+
+/**
+ * Tasks merge by id, so one task moves forward (`{ id, status: "doing" }`) or a converge gap is
+ * appended without resending the whole list and losing the other tasks' fields. `{ id, delete: true }`
+ * removes one. The merged list must still be valid: a dependency whose task is gone rejects the patch.
+ * @param {TaskItem[]} current @param {any} incoming @returns {TaskItem[]}
+ */
+function mergeTasks(current, incoming) {
+  if (!Array.isArray(incoming)) return current;
+  const list = [...current];
+  for (const entry of incoming) {
+    if (!entry || typeof entry.id !== "string" || !entry.id.trim()) throw new Error("Each task needs an id");
+    const at = list.findIndex((t) => t.id === entry.id);
+    if (entry.delete === true) {
+      if (at !== -1) list.splice(at, 1);
+      continue;
+    }
+    if (at === -1) {
+      if (typeof entry.title !== "string" || !entry.title.trim()) throw new Error(`New task ${entry.id} needs a title`);
+      list.push({ status: "todo", ...entry });
+    } else {
+      list[at] = { ...list[at], ...entry };
+    }
+  }
+  return list;
+}
+
+/**
+ * Implement starts only when the user has confirmed every review-checklist item, by ticking it
+ * or by answering the agent's question about it, and when the converge loop is still allowed to run.
+ * @param {RequirementItem} req */
+function assertImplementAllowed(req) {
+  if (req.stage !== "implement") return;
+  if (!req.tasks.length) throw new Error("Implement needs at least one task");
+  const open = req.checklist.filter((c) => !c.checked && !c.resolved);
+  if (open.length) {
+    throw new Error(`Checklist not confirmed yet (${open.map((c) => c.id).join(", ")}): ask the user in the page about each unchecked item before implementing`);
+  }
+  const rounds = req.convergeReports.filter((r) => r.verdict !== "Converged").length;
+  if (rounds >= CONVERGE_LOOP_LIMIT && req.loopApproval?.afterReport !== rounds) {
+    throw new Error(`The converge loop has run ${rounds} rounds without converging. Wait for the user; to continue on their explicit instruction, patch loopApproval: { note, afterReport: ${rounds} }`);
+  }
+}
+
+/**
+ * Checklist items merge by id. Only the user ticks: a patch may add items or record the user's
+ * answer in `resolved`, never set `checked`.
+ * @param {ChecklistItem[]} current @param {any} incoming */
+function mergeChecklist(current, incoming) {
+  const list = [...current];
+  if (!Array.isArray(incoming)) return list;
+  for (const entry of incoming) {
+    if (!entry || typeof entry.id !== "string" || !entry.id.trim()) throw new Error("Each checklist entry needs an id");
+    if ("checked" in entry) {
+      throw new Error(`Checklist item ${entry.id}: only the user can tick it. Record their answer with "resolved" instead`);
+    }
+    const at = list.findIndex((c) => c.id === entry.id);
+    if (at === -1) {
+      if (typeof entry.text !== "string" || !entry.text.trim() || typeof entry.stage !== "string") {
+        throw new Error(`New checklist item ${entry.id} needs a stage and text`);
+      }
+      list.push({ id: entry.id, stage: entry.stage, text: entry.text.trim(), checked: false, ...(entry.resolved ? { resolved: String(entry.resolved) } : {}) });
+    } else {
+      list[at] = {
+        ...list[at],
+        ...(entry.text !== undefined ? { text: String(entry.text) } : {}),
+        ...(entry.resolved !== undefined ? { resolved: String(entry.resolved) } : {}),
+      };
+    }
+  }
+  return list;
 }
 
 /** @param {any} value @param {string} now @returns {Record<string, unknown>} */
@@ -187,19 +362,89 @@ function suiteField(value, now) {
   return { suite: { command: value.command, passed: value.passed, failed: value.failed, at: typeof value.at === "string" ? value.at : now } };
 }
 
+/** The user's go-ahead for one more converge round past the limit. `null` withdraws it. */
+/** @param {any} value @returns {Record<string, unknown>} */
+function loopApprovalField(value) {
+  if (value === undefined) return {};
+  if (value === null) return { loopApproval: undefined };
+  if (!value || typeof value.note !== "string" || !value.note.trim() || !Number.isSafeInteger(value.afterReport)) {
+    throw new Error("loopApproval needs the user's note and afterReport (the number of not-converged rounds so far)");
+  }
+  return { loopApproval: { note: value.note.trim(), afterReport: value.afterReport } };
+}
+
+/**
+ * Reviews and converge reports are a history: a patch appends a new report, or records the
+ * user's decision on a known one by id. The server stamps ids and times.
+ * @template T
+ * @param {T[]} current @param {any} incoming @param {"R" | "C"} prefix @param {string} now
+ * @param {(entry: any, id: string, now: string) => T} validate @returns {T[]} */
+function mergeReports(current, incoming, prefix, now, validate) {
+  const name = prefix === "R" ? "reviews" : "convergeReports";
+  if (incoming === undefined) return [...current];
+  if (!Array.isArray(incoming)) throw new Error(`${name} must be an array`);
+  const list = [...current];
+  for (const entry of incoming) {
+    if (!entry || typeof entry !== "object") throw new Error(`${name} entries must be objects`);
+    const at = typeof entry.id === "string" ? list.findIndex((r) => /** @type {any} */ (r).id === entry.id) : -1;
+    if (at === -1) {
+      list.push(validate(entry, `${prefix}-${String(list.length + 1).padStart(3, "0")}`, now));
+      continue;
+    }
+    const decision = entry.decision;
+    if (!decision || !["rework", "pass"].includes(decision.action) || !Array.isArray(decision.findingIds)) {
+      throw new Error(`Only a decision { action: "rework" | "pass", findingIds: [...] } may be merged into report ${entry.id}; anything else is a new report`);
+    }
+    const existing = /** @type {any} */ (list[at]);
+    list[at] = { ...existing, decision: { action: decision.action, findingIds: decision.findingIds.map(String), at: now } };
+  }
+  return list;
+}
+
+/** @param {any} entry @param {string} id @param {string} now @returns {ReviewReport} */
+function validateReview(entry, id, now) {
+  if (!Array.isArray(entry.findings)) throw new Error(`Review ${id} needs a findings array`);
+  /** @type {ReviewFinding[]} */
+  const findings = entry.findings.map((/** @type {any} */ f, /** @type {number} */ index) => {
+    if (!f || typeof f.title !== "string" || !f.title.trim()) throw new Error(`Review ${id}: finding ${index + 1} needs a title`);
+    const severity = f.severity ?? "medium";
+    if (!["high", "medium", "low"].includes(severity)) throw new Error(`Review ${id}: finding ${index + 1} severity must be high, medium or low`);
+    return {
+      id: typeof f.id === "string" ? f.id : `${id}-${index + 1}`,
+      severity,
+      title: f.title.trim(),
+      detail: typeof f.detail === "string" ? f.detail : "",
+      ...(Array.isArray(f.taskIds) ? { taskIds: f.taskIds.map(String) } : {}),
+    };
+  });
+  return { id, at: now, summary: typeof entry.summary === "string" ? entry.summary : "", findings };
+}
+
+/** @param {any} entry @param {string} id @param {string} now @returns {ConvergeReport} */
+function validateConvergeReport(entry, id, now) {
+  if (entry.verdict !== "Converged" && entry.verdict !== "Not converged") throw new Error(`Converge report ${id}: verdict must be "Converged" or "Not converged"`);
+  const gaps = (Array.isArray(entry.gaps) ? entry.gaps : []).map((/** @type {any} */ g) => ({
+    title: String(g?.title ?? ""),
+    detail: typeof g?.detail === "string" ? g.detail : "",
+    ...(Array.isArray(g?.taskIds) ? { taskIds: g.taskIds.map(String) } : {}),
+  }));
+  return { id, at: now, verdict: entry.verdict, summary: typeof entry.summary === "string" ? entry.summary : "", gaps };
+}
+
 /**
  * The page never writes state.json, so the user's replies exist only in events.jsonl.
- * Merge them into each requirement's thread when the state is read; state.json stays untouched.
+ * Merge them into each requirement's thread when the state is served; state.json keeps agent items only.
  * @param {State} state @param {any[]} events @returns {State}
  */
 function projectThread(state, events) {
   return {
     ...state,
-    requirements: (state.requirements || []).map((req) => {
+    requirements: state.requirements.map((req) => {
       const fromEvents = events
-        .filter((e) => e && e.id === req.id && e.kind !== "req.delete")
-        .map((e) => ({ who: /** @type {const} */ ("user"), stage: e.stage || "requirement", action: String(e.kind), text: eventText(e), at: e.at }));
-      const thread = [...(req.thread || []), ...fromEvents];
+        // A checklist tick is the user's own bookkeeping; it does not belong in the conversation.
+        .filter((e) => e && e.id === req.id && e.kind !== "req.delete" && !PAGE_ONLY_KINDS.has(e.kind))
+        .map((e) => ({ who: /** @type {const} */ ("user"), stage: e.stage || "prd", action: String(e.kind), text: eventText(e), at: e.at }));
+      const thread = [...req.thread, ...fromEvents];
       thread.sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")));
       return { ...req, thread };
     }),
@@ -218,10 +463,22 @@ function eventText(event) {
     if (event.kind === "grill.finish") return parts.length ? `结束访谈，回答 ${parts.join("；")}` : "结束访谈";
     return parts.length ? `已作答 ${parts.join("；")}` : "";
   }
+  // Keep in sync with STAGE_NAME and the approve handlers in index.html.
+  // Before the tasks check: an approval from the task tab carries the list too.
+  if (event.kind === "stage.approve") return `已批准「${STAGE_NAME[event.stage] || event.stage || ""}」`;
   if (Array.isArray(event.tasks)) return "已同步任务调整";
-  if (event.kind === "stage.approve") return "已批准";
+  if (event.kind === "review.decide") return event.action === "pass" ? "审查结论：通过，进入收敛" : `审查结论：要改（${Array.isArray(event.findingIds) ? event.findingIds.length : 0} 条发现）`;
+  if (event.kind === "converge.continue") return "要求继续收敛循环";
+  if (event.kind === "checklist.answer") return `确认清单项「${event.itemId}」`;
   return "已提交编辑";
 }
+
+/** The page's name for each stage, used in the thread text of an approval. */
+/** @type {Record<string, string>} */
+const STAGE_NAME = {
+  grill: "访谈", prd: "PRD", design: "设计", spec: "Spec", plan: "Plan",
+  tasks: "任务清单", implement: "Implement", review: "Review", converge: "Converge",
+};
 
 /** @param {string} dataDir @param {number} port */
 async function startServer(dataDir, port) {
@@ -239,12 +496,14 @@ async function startServer(dataDir, port) {
       }
       if (req.method === "GET" && url.pathname === "/api/state") {
         const [state, events] = await Promise.all([readState(dataDir), readEvents(dataDir)]);
-        const pending = events.filter((e) => e.seq > (state.agent?.handled || 0));
-        return sendJson(res, 200, { state: projectThread(state, events), pendingCount: pending.length });
+        return sendJson(res, 200, { state: projectThread(state, events), pendingCount: pendingEvents(state, events).length });
       }
       if (req.method === "POST" && url.pathname === "/api/event") {
         const body = await readJson(req);
         if (!body || typeof body.kind !== "string") return sendJson(res, 400, { error: "kind is required" });
+        if (body.kind === "checklist.toggle" && (typeof body.id !== "string" || typeof body.itemId !== "string" || typeof body.checked !== "boolean")) {
+          return sendJson(res, 400, { error: "checklist.toggle needs id, itemId and checked" });
+        }
         const event = await appendEvent(dataDir, body);
         return sendJson(res, 201, { event });
       }
@@ -384,32 +643,33 @@ try {
     console.log(JSON.stringify({ ok: true, requirements: next.requirements.length, handled: next.agent.handled }));
   } else if (cmd === "poll") {
     const [state, events] = await Promise.all([readState(dataDir), readEvents(dataDir)]);
-    const pending = events.filter((e) => e.seq > (state.agent?.handled || 0));
-    console.log(JSON.stringify({ events: pending, handled: state.agent?.handled || 0 }));
+    console.log(JSON.stringify({ events: pendingEvents(state, events), handled: state.agent?.handled || 0 }));
   } else if (cmd === "wait") {
     const timeoutMs = Number(opt(args, "--timeout") || 1_800_000);
     const message = opt(args, "--message") || "等待你在页面中编辑或发送反馈";
-    const initial = await readState(dataDir);
-    await writeState(dataDir, applyPatch(initial, { agent: { status: "waiting", message } }));
+    await writeState(dataDir, applyPatch(await readState(dataDir), { agent: { status: "waiting", message } }));
     const deadline = Date.now() + timeoutMs;
     /** @type {any[]} */
     let pending = [];
     while (Date.now() < deadline) {
       const [state, events] = await Promise.all([readState(dataDir), readEvents(dataDir)]);
-      pending = events.filter((e) => e.seq > (state.agent?.handled || 0));
+      pending = pendingEvents(state, events);
       if (pending.length > 0) break;
       await delay(250);
     }
     if (pending.length === 0) {
-      const latestState = await readState(dataDir);
-      await writeState(dataDir, applyPatch(latestState, { agent: { status: "idle", message: "等待超时" } }));
+      await writeState(dataDir, applyPatch(await readState(dataDir), { agent: { status: "idle", message: "等待超时" } }));
       throw new Error("WAIT_TIMEOUT");
     }
-    const latestState = await readState(dataDir);
-    await writeState(dataDir, applyPatch(latestState, { agent: { status: "working", message: "已收到你的反馈，正在处理…" } }));
+    await writeState(dataDir, applyPatch(await readState(dataDir), { agent: { status: "working", message: "已收到你的反馈，正在处理…" } }));
     console.log(JSON.stringify({ events: pending, latest: pending[pending.length - 1], handledThrough: pending[pending.length - 1].seq }));
+  } else if (cmd === "show") {
+    const [state, events] = await Promise.all([readState(dataDir), readEvents(dataDir)]);
+    const req = projectThread(state, events).requirements.find((r) => r.id === args[0]);
+    if (!req) throw new Error(`No requirement ${args[0] || "(give an id)"}`);
+    console.log(JSON.stringify(req, null, 2));
   } else {
-    console.log("Usage: node server.mjs <serve|ensure|patch|wait|poll> [--dir <path>]");
+    console.log("Usage: node server.mjs <serve|ensure|patch|wait|poll|show> [--dir <path>]");
   }
 } catch (err) {
   console.error(err instanceof Error ? err.message : String(err));

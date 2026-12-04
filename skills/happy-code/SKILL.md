@@ -1,14 +1,36 @@
 ---
 name: happy-code
-description: Local-first Agent ↔ HTML live collaboration workbench. A multi-round grill-with-ui style interview comes first, then requirements, design, plan, and tasks, with every task developed test-first. Each stage is reviewed by the user in the HTML page. Runs per-project with zero install and zero backend dependencies.
+description: Local-first Agent ↔ HTML live collaboration workbench. A multi-round grill-with-ui style interview comes first, then PRD, design, Spec, Plan, an ordered task list, test-first implementation, a review, and a converge loop that ends in a convergence report. The user reviews every stage in the HTML page. Runs per-project with zero install and zero backend dependencies.
 ---
 
 # happy-code
 
-`$SKILL` is the folder holding this file. Everything is plain Node.js with **zero install** and **per-project data**:
+`$SKILL` is the folder holding this file. Everything is plain Node.js with **zero install** and
+**per-project data**:
 
 - `<project>/.happy-code/state.json` — **yours alone** (change it only through `patch`).
 - `<project>/.happy-code/events.jsonl` — **the HTML page's alone** (one JSON line per user action).
+
+If the project uses git, make sure `.happy-code/` is ignored before the first commit.
+
+## The pipeline
+
+Each requirement walks nine stages. The page has one tab per stage, and opens the tab of the
+stage you set. Every document is Markdown in the field named in the table.
+
+| Tab | Stage | Field | What it is | Who moves on |
+| --- | --- | --- | --- | --- |
+| 0. 访谈 | `grill` | `questions` | multi-round interview, like grill-with-ui | the user clicks **确认并生成 PRD** |
+| 1. PRD | `prd` | `prd` | for people: what problem, for whom, to what end | the user approves |
+| 2. 设计 | `design` | `design` | for people: what they see and flow through | the user approves |
+| 3. Spec | `spec` | `spec` | what and why. No technology | the user approves |
+| 4. Plan | `plan` | `plan` | how: stack, architecture, data, API, components, test seams | the user approves |
+| 5. Task | `tasks` | `tasks` | ordered, independent units derived from the Plan | the user approves |
+| 6. Implement | `implement` | `tasks` | executed one at a time, test-first, behind a checklist gate | you, when everything is green |
+| 7. Review | `review` | `reviews` | you review the code against Spec and Plan | the user: rework, or pass |
+| 8. Converge | `converge` | `convergeReports` | you check the codebase against Spec, Plan and tasks; loop until Converged | you, then the user's **确认完成** |
+
+The user reacts in the page; you block in `wait` whenever the next move is theirs.
 
 ## Start
 
@@ -16,7 +38,7 @@ description: Local-first Agent ↔ HTML live collaboration workbench. A multi-ro
    ```sh
    node $SKILL/server.mjs ensure
    ```
-2. **Create the requirement at `stage: "grill"`** with round 1 of the interview. Start at `requirement` instead only when the user already gave a concrete, small spec.
+2. **Create the requirement at `stage: "grill"`** with round 1 of the interview.
 3. **Wait for the user**:
    ```sh
    node $SKILL/server.mjs wait --message "请先在 0. 访谈 中回答第一轮问题"
@@ -24,36 +46,37 @@ description: Local-first Agent ↔ HTML live collaboration workbench. A multi-ro
    `wait` blocks until the page has new events, then prints `{ events, latest, handledThrough }`.
    A `WAIT_TIMEOUT` means the user has not replied yet: set `agent.status` back to
    `waiting` and `wait` again. It is not an answer, and the turn is not finished.
+4. **Answer in one `patch`**: apply the event, write what it unlocks, and set
+   `agent.handled` to the returned `handledThrough`. Then `wait` again.
+
+Before you patch a requirement you have not just read, run `node $SKILL/server.mjs show req-1`:
+the requirement as the page sees it, with the user's messages merged into `thread`.
 
 ## The interview is multi-round
 
 It is a **design tree worked in rounds**, exactly like grill-with-ui. It is never a
 single questionnaire.
 
-- **Round 1: ask the whole first frontier.** Every decision that can be asked now
-  without guessing at answers you have not heard: the pain point, the first module,
-  scope and non-goals, platform and data. Usually 4–7 questions, ids `q1…qN`,
-  `"round": 1`. Each question has `options` and a `rec` whose `why` names its
-  weakest point.
+- **A round asks up to 3 mutually independent questions.** A question that depends on an
+  answer you have not heard is asked alone, in the next round. Ids `q1…qN`, `"round": n`.
+  Each question has `options` and a `rec` whose `why` names its weakest point.
 - **After every `grill.send`: answer, then recompute the frontier.** In one `patch`,
   set `agent.handled` to the returned `handledThrough`; mark each answered question
-  `"status": "answered"` and store its `"answer": { "option", "text" }`; then write
-  the questions those answers unlock as new ids with `"round": n + 1`. Set
+  `"status": "answered"` and store its `"answer": { "option", "text" }`; then write the
+  questions those answers unlock as new ids with `"round": n + 1`. Set
   `agent.status: "waiting"` and `wait` again.
 - **Never stop after one round.** If anything material is still undecided, it is a
-  question, not an assumption. Going from round 1 straight to the requirement is the
-  one mistake to avoid.
-- **A question is settled only by the user.** Never mark a question answered on
-  their behalf or invent an answer. A question they skipped stays open: ask it again
-  next round, rephrased, or turn it into an explicit assumption at the end.
-- **Converge, then say so.** When the frontier is empty (every branch visited,
-  nothing silently assumed), patch `"grillReady": true` with the last round's
-  answers and say in `agent.message` that the user can click **确认并生成需求**.
-  Until then the page keeps the finish button as a low-key **提前生成需求**.
-- **On `grill.finish`, converged or early, write `1. 需求`.** Fold every round into
-  `requirement`: background, goal, scope, non-goals, acceptance criteria. Each
-  still-open question becomes an explicit `假设：…` line. Set `"stage":
-  "requirement"`, set `agent.handled`, and `wait` for review.
+  question, not an assumption. Going from round 1 straight to the PRD is the one mistake
+  to avoid.
+- **A question is settled only by the user.** Never mark a question answered on their
+  behalf or invent an answer. A question they skipped stays open: ask it again next round,
+  rephrased, or turn it into an explicit assumption at the end.
+- **Converge, then say so.** When the frontier is empty (every branch visited, nothing
+  silently assumed), patch `"grillReady": true` with the last round's answers and say in
+  `agent.message` that the user can click **确认并生成 PRD**. Until then the page keeps
+  the finish button as a low-key **提前生成 PRD**.
+- **On `grill.finish`, converged or early, write the PRD** (next section). Each
+  still-open question becomes an explicit `假设：…` line.
 
 Round 1:
 
@@ -70,52 +93,56 @@ node $SKILL/server.mjs patch <<'PATCH'
           "rec": { "option": "A", "why": "反馈周期最短，最容易形成每日闭环；最弱的一点是打卡容易流于形式。" } },
         { "id": "q2", "round": 1, "title": "首版明确不做什么？", "body": "写下非目标才能守住范围。",
           "options": [ { "k": "A", "text": "不做社交与排行榜" }, { "k": "B", "text": "不做旧数据导入" } ],
-          "rec": { "option": "A", "why": "首版是单人工具，社交功能会拖慢核心闭环。" } }
-      ],
+          "rec": { "option": "A", "why": "首版是单人工具，社交功能会拖慢核心闭环。" } } ],
       "thread": [ { "who": "agent", "stage": "grill", "text": "已提出第一轮问题，请在页面点选并发送。" } ] }
   ]
 }
 PATCH
 ```
 
-The next patch, once round 1 comes back:
+## Every document comes with a review checklist
 
-```sh
-node $SKILL/server.mjs patch <<'PATCH'
-{
-  "agent": { "status": "waiting", "handled": 1, "message": "请回答第 2 轮问题" },
-  "requirements": [
-    { "id": "req-1", "questions": [
-      { "id": "q1", "status": "answered", "answer": { "option": "A", "text": "加上每周复盘" } },
-      { "id": "q3", "round": 2, "title": "复盘按什么周期触发？", "body": "决定提醒节奏。",
-        "options": [ { "k": "A", "text": "每周日晚上" }, { "k": "B", "text": "每月 1 号" } ],
-        "rec": { "option": "A", "why": "周期短，反馈更及时；最弱的一点是漏一周就断了。" } } ] }
-  ]
-}
-PATCH
+PRD, 设计, Spec, Plan and the task list each carry **3–6 checklist items** in the same
+patch that writes the document. An item is a decision the user could disagree with, phrased
+so that a tick means "yes, that is what I want":
+
+```json
+"checklist": [
+  { "id": "c-spec-2", "stage": "spec", "text": "验收标准 3 要求离线也能打卡，这是你要的吗？" }
+]
 ```
 
-## Events the page sends
+- Ids are yours; prefix them with the stage. Items merge by id.
+- **Only the user ticks.** A patch that sets `checked` is refused. The tick is recorded by
+  the page itself and folded into the state: it never reaches you as an event, so read
+  `checked` from `show`.
+- **Approving with open items only warns.** The user may approve a document with unticked
+  items. Do not treat that as silence: carry the open items into the next checklist, or ask.
+- **Implement is gated.** While any item is unticked and unanswered, the server refuses
+  `stage: "implement"` (and any other patch that touches the requirement at that stage).
+  See "The checklist gate".
 
-| `kind` | meaning | what you do |
-| --- | --- | --- |
-| `req.create`, `req.rename`, `req.delete` | left-pane edits | mirror them with `patch`: a new item, its `title`, or `"delete": true` |
-| `grill.send` | one round of answers, `answers: [{ id, option?, text? }]` | answer, ask the next round, `wait` |
-| `grill.finish` | the user ended the interview | write `1. 需求`, `wait` |
-| `stage.send` | edits or feedback on the open stage: `content` for a doc, `tasks` for the list | apply them, set `agent.handled`, `wait` |
-| `stage.approve` | the user approved the open stage | write the next stage, set `agent.handled`, `wait` |
-| `task.veto` | the user rejected a task's `not-applicable` | write that task's failing test first, then continue |
+Write the documents in the user's language.
 
-## After the interview: 1. 需求 → 2. 设计 → 3. 计划
+**1. PRD** is for people who will not read code. Background; target users; the problem;
+goals with a success metric each; scope; non-goals; assumptions from unanswered questions.
 
-- Each document stage is Markdown in `requirement`, `design`, or `plan`. The page
-  renders headings, lists, tables, code blocks, quotes, and inline styles.
-- `agent.status` is `"idle"`, `"working"`, or `"waiting"`, with a one-line `message`
-  the page shows next to it.
+**2. 设计** is what the user sees and flows through. Information architecture; screens and
+flows; key interactions; visual direction. It names no technology.
 
-**The plan fixes where tests may be written.** `3. 计划` ends with a `## 测试缝`
-section, one entry per seam. Each entry names the public interface, what its tests
-catch, what they miss, and the command that runs that one test file:
+**3. Spec** says what to build and why, and nothing about how (the shape of `to-spec`):
+problem statement; the solution from the user's point of view; user stories as
+`As a <role>, I want <capability>, so that <benefit>`; acceptance criteria, one line each,
+each independently verifiable; out of scope. A Spec that names a framework, a library or a
+data store has leaked: move it to the Plan.
+
+**4. Plan** says how: tech stack and versions; architecture and how the modules connect;
+data model; API and contracts; component tree. Its implementation and test decisions are
+the user's to approve here, not the Spec's.
+
+**The plan fixes where tests may be written.** The Plan ends with a `## 测试缝` section,
+one entry per seam. Each entry names the public interface, what its tests catch, what they
+miss, and the command that runs that one test file:
 
 ```markdown
 ## 测试缝
@@ -124,62 +151,246 @@ catch, what they miss, and the command that runs that one test file:
 - **导出** `exportCsv(requirements)`：测表头与转义；测不到大列表性能。运行：`node --test test/export.test.mjs`
 ```
 
-The user edits this section and approves it with the plan. The approved seams are
-the only places a test may be written.
+The user edits this section and approves it with the Plan. The approved seams are the only
+places a test may be written.
 
-## 4. 任务: every task is developed test-first
+```sh
+node $SKILL/server.mjs patch <<'PATCH'
+{
+  "agent": { "status": "waiting", "handled": 5, "message": "PRD 已写好，请在 1. PRD 审阅" },
+  "requirements": [{
+    "id": "req-1", "stage": "prd",
+    "prd": "## 背景\n…",
+    "checklist": [
+      { "id": "c-prd-1", "stage": "prd", "text": "首版只做单人使用，不含社交与排行榜" },
+      { "id": "c-prd-2", "stage": "prd", "text": "成功指标是「连续打卡 7 天」，这是你在意的指标" }
+    ],
+    "thread": [{ "who": "agent", "stage": "prd", "text": "PRD 初稿已写好，请审阅并勾选清单。" }]
+  }]
+}
+PATCH
+```
 
-When the plan is approved, derive the tasks from it. Give each task the seam its
-tests live at: `"seam": "结算"`.
+On `stage.approve` for a document, apply the `content` the page sends if it differs from
+what you stored, then write the next document with its checklist and its `stage` in one
+patch.
+
+## 5. Task: derive the list from the Plan
+
+When the Plan is approved, derive the tasks from it. A task is one independently
+executable unit with one seam:
+
+```json
+"tasks": [
+  { "id": "T-001", "title": "习惯存储：读写 habits.json", "seam": "存储", "note": "Plan §数据模型" },
+  { "id": "T-002", "title": "打卡：记录一次完成", "seam": "打卡", "dependsOn": ["T-001"] },
+  { "id": "T-003", "title": "今日列表：显示今天要打卡的习惯", "seam": "今日列表", "dependsOn": ["T-001"] }
+]
+```
+
+- List them in the order they can run. `dependsOn` names tasks of the same requirement;
+  a dependency that does not exist, or a cycle, is refused.
+- `status` is `todo`, `doing` or `done`.
+- **Tasks merge by id.** An entry with a known id changes only the fields it names
+  (`{ "id": "T-002", "status": "doing" }`); an unknown id is appended and needs a title;
+  `{ "id": "T-003", "delete": true }` removes one. A dependency on a removed task is refused.
+- The user adjusts titles, status and dependencies in the **5. Task** tab. Those events
+  carry `tasks` (the whole list as they see it) and `removedTaskIds`. Mirror them:
+  `tasks: [...event.tasks, ...event.removedTaskIds.map((id) => ({ id, delete: true }))]`.
+- Set `stage: "tasks"` with the list and its checklist, `agent.status: "waiting"`, and
+  `wait` for **批准任务清单并进入 Implement**.
+
+## The checklist gate
+
+Before you set `stage: "implement"`, read the checklist in `show`. An item that is neither
+ticked nor answered is an open question:
+
+1. Do not implement. Set `agent.status: "waiting"` and an `agent.message` that names the
+   open items and points at **6. Implement**; post the same as a `thread` message; `wait`.
+2. The user ticks the item, or answers it in the **6. Implement** tab, which arrives as
+   `checklist.answer` with `itemId` and `text`.
+3. Record their words: `{ "id": "c-spec-2", "resolved": "<their answer>" }`. Set
+   `agent.handled`. If their answer changes the Spec, Plan or tasks, change them first.
+4. When nothing is open, set `stage: "implement"` and start.
+
+Never tick on the user's behalf, and never write `resolved` with your own assumption.
+
+## 6. Implement: every task is developed test-first
+
+Tasks run **one at a time, in dependency order**. Never two in parallel.
 
 **The loop, one slice at a time.** For each task:
 
 1. `patch` it to `"status": "doing"`.
-2. **Red.** Write one failing test at its seam and run that test file. It must fail,
-   and for the reason you expect. Then `patch` `"tdd": "red"`.
-3. **Green.** Write the least code that makes it pass and run the file again. Then
-   `patch` `"tdd": "green"`.
+2. **Red.** Write one failing test at its seam and run that test file. It must fail, and
+   for the reason you expect. Then `patch` `"tdd": "red"`.
+3. **Green.** Write the least code that makes it pass and run the file again. Then `patch`
+   `"tdd": "green"`.
 4. Repeat for the next slice of the same task. Never write all the tests first.
 5. When every slice is green, `patch` `"status": "done"`.
 
-Refactoring is not part of this loop. It belongs to a later review step.
+```sh
+node $SKILL/server.mjs patch <<'PATCH'
+{ "requirements": [{ "id": "req-1", "stage": "implement", "tasks": [{ "id": "T-001", "status": "doing" }] }] }
+PATCH
+```
+
+Refactoring is not part of this loop. It belongs to Review.
 
 **What a test has to be.**
 
-- It checks behaviour through a public interface, and it keeps passing when the code
-  behind that interface is refactored.
+- It checks behaviour through a public interface, and it keeps passing when the code behind
+  that interface is refactored.
 - One logical assertion per test. The name says what, not how:
   `user can checkout with valid cart`, not `checkout calls paymentService`.
-- The expected value comes from an independent source: a known literal, a worked
-  example, the spec. Never a value recomputed the way the code computes it.
-- Mock only at system boundaries: external APIs, time and randomness, a database or
-  file system when a real one is impractical. Never mock your own modules, test
-  private methods, assert call counts or order, or verify through a side channel
-  such as querying the database directly.
+- The expected value comes from an independent source: a known literal, a worked example,
+  the spec. Never a value recomputed the way the code computes it.
+- Mock only at system boundaries: external APIs, time and randomness, a database or file
+  system when a real one is impractical. Never mock your own modules, test private methods,
+  assert call counts or order, or verify through a side channel such as querying the
+  database directly.
 
-**A seam that is not in the plan.** If a task needs one, write no test for it.
-Propose it in the page (a `thread` message and `agent.status: "waiting"`) and `wait`.
-Test there only after the user adds or approves it.
+**A seam that is not in the plan.** If a task needs one, write no test for it. Propose it
+in the page (a `thread` message and `agent.status: "waiting"`) and `wait`. Test there only
+after the user adds or approves it.
 
 **`done` is gated.** `patch` refuses a `done` task unless `"tdd": "green"`, or
-`"tdd": "not-applicable"` with a `tddReason`. `not-applicable` is for work that
-genuinely cannot start from a test, such as pure configuration, styling, or generated
-code. Never write a meaningless test to get past the gate. If the user marks a task
-done in the page while it is not green, do not mirror it: say the gate is blocking
-and ask whether to run the tests or mark it `not-applicable`.
+`"tdd": "not-applicable"` with a `tddReason`. `not-applicable` is for work that genuinely
+cannot start from a test, such as pure configuration, styling, or generated code. Never
+write a meaningless test to get past the gate. If the user marks a task done in the page
+while it is not green, do not mirror it: say the gate is blocking and ask whether to run
+the tests or mark it `not-applicable`.
+
+Between tasks, run `node $SKILL/server.mjs poll` to pick up messages sent while you
+worked, and answer them in a `thread` message.
 
 **After the last task is green, run everything once.** Run the whole suite. `patch`
-`"suite": { "command": "npm test", "passed": 82, "failed": 0 }` and post a `thread`
-message with the same counts. If anything fails, reopen the responsible task
-(`"status": "doing"`, `"tdd": "red"`) and fix it. Ask for acceptance
-(`agent.status: "waiting"`) only when `failed` is `0`. The user's **确认验收完成**
-arrives as `stage.approve` with stage `tasks`: set `"stage": "done"`.
+`"suite": { "command": "npm test", "passed": 82, "failed": 0 }` and post a `thread` message
+with the same counts. If anything fails, reopen the responsible task (`"status": "doing"`,
+`"tdd": "red"`) and fix it. Go on to Review only when `failed` is `0`.
 
-Between tasks, run `node $SKILL/server.mjs poll` to pick up feedback sent while you
-were working.
+## 7. Review: the code against the Spec and the Plan
+
+Read the code, not your memory of writing it. Is each Spec acceptance criterion met? Is
+each element of the Plan there? Does each task have a real test at an approved seam? Write
+the findings as a report and set `stage: "review"` in the same patch. The server stamps the
+report id (`R-001`, `R-002`…) and a finding's id (`R-001-1`…) when you leave it out.
+
+```sh
+node $SKILL/server.mjs patch <<'PATCH'
+{
+  "agent": { "status": "waiting", "handled": 12, "message": "审查报告已提交，请在 7. Review 决定" },
+  "requirements": [{
+    "id": "req-1", "stage": "review",
+    "suite": { "command": "npm test", "passed": 41, "failed": 0 },
+    "reviews": [{
+      "summary": "对照 Spec 与 Plan：验收标准 1–4 已实现；今日列表缺少首次打开的引导。",
+      "findings": [
+        { "severity": "high", "title": "今日列表没有空状态引导", "detail": "Spec 验收标准 5 要求首次打开时显示引导。" },
+        { "severity": "low", "title": "打卡接口没有重复打卡的测试", "detail": "同一天重复打卡应被拒绝，目前没有测试覆盖。", "taskIds": ["T-002"] }
+      ]
+    }]
+  }]
+}
+PATCH
+```
+
+`severity` is `high`, `medium` or `low`. A report with nothing wrong is a report with an
+empty `findings` array. Then `wait`.
+
+**Only the user turns a finding into work.** The page lists the findings with a tick box
+each, and the user sends `review.decide`:
+
+- **`action: "rework"`** with the `findingIds` they accepted. Record the decision and
+  append one task per accepted finding, then go back to Implement and run those tasks
+  through the same test-first loop, the whole suite, and a new Review:
+  ```sh
+  node $SKILL/server.mjs patch <<'PATCH'
+  {
+    "agent": { "status": "working", "handled": 13 },
+    "requirements": [{
+      "id": "req-1", "stage": "implement",
+      "reviews": [{ "id": "R-001", "decision": { "action": "rework", "findingIds": ["R-001-1"] } }],
+      "tasks": [{ "id": "T-004", "title": "今日列表：空状态引导", "seam": "今日列表", "dependsOn": ["T-003"], "note": "来自审查 R-001-1" }]
+    }]
+  }
+  PATCH
+  ```
+  A finding they did not tick is settled: do not fix it, and do not raise it again.
+- **`action: "pass"`**: record the decision and go to Converge.
+
+## 8. Converge: the codebase against the Spec, the Plan and the tasks
+
+Check the repository itself, item by item: each acceptance criterion in the Spec, each
+module, table and endpoint in the Plan, each task green with a test at an approved seam.
+Write a report and set `stage: "converge"` in the same patch. The server stamps the id
+(`C-001`, `C-002`…).
+
+- **`"verdict": "Not converged"`**: each gap becomes a task in the same patch, and `gaps`
+  names them in `taskIds`. Set `stage: "implement"` and run them test-first, then the whole
+  suite, a new Review, and Converge again. That is the loop.
+- **`"verdict": "Converged"`**: keep `stage: "converge"`, set `agent.status: "waiting"`
+  and `wait`. The user's **确认完成** arrives as `stage.approve` with stage `converge`:
+  set `"stage": "done"`.
+
+```sh
+node $SKILL/server.mjs patch <<'PATCH'
+{
+  "agent": { "status": "waiting", "handled": 15, "message": "收敛报告：已收敛，请确认完成" },
+  "requirements": [{
+    "id": "req-1", "stage": "converge",
+    "convergeReports": [{ "verdict": "Converged", "summary": "Spec 的 5 条验收标准、Plan 的 3 个模块、6 个任务全部有通过的测试。", "gaps": [] }]
+  }]
+}
+PATCH
+```
+
+**The loop runs on its own at most 3 rounds.** After three reports that are not
+Converged, the server refuses `stage: "implement"` and names the round count. That is a
+stop, not an error to work around: the same gap coming back three times means a decision is
+missing, not code. Set `agent.status: "waiting"` and tell the user what still fails, what
+you tried, and what you propose. The page then offers **继续循环**, and their go-ahead
+arrives as `converge.continue` with `rounds`. Continue only on it:
+
+```sh
+node $SKILL/server.mjs patch <<'PATCH'
+{
+  "agent": { "status": "working", "handled": 17 },
+  "requirements": [{
+    "id": "req-1", "stage": "implement",
+    "loopApproval": { "note": "<what the user said>", "afterReport": 3 },
+    "tasks": [{ "id": "T-007", "title": "…", "seam": "…" }]
+  }]
+}
+PATCH
+```
+
+The approval names the number of not-converged rounds so far, so each further round needs
+a fresh go-ahead. The reports stay in the page as history; never rewrite or remove one.
+
+## Events the page sends
+
+| `kind` | meaning | what you do |
+| --- | --- | --- |
+| `req.create`, `req.rename`, `req.delete` | left-pane edits | mirror them with `patch`: a new item, its `title`, or `"delete": true` |
+| `grill.send` | one round of answers, `answers: [{ id, option?, text? }]` | answer, ask the next round, `wait` |
+| `grill.finish` | the user ended the interview | write the PRD with its checklist, `stage: "prd"`, `wait` |
+| `stage.send` | edits or feedback on the stage named in `stage`: `content` for a document, `tasks` + `removedTaskIds` for the list, `text` otherwise | apply them, set `agent.handled`, `wait` |
+| `stage.approve` | the user approved the stage named in `stage` | write the next stage, or `"done"` on `converge`; set `agent.handled`; `wait` |
+| `task.veto` | the user rejected a task's `not-applicable` | write that task's failing test first, then continue |
+| `checklist.answer` | the user answered an open checklist item: `itemId`, `text` | record it as `resolved`, then see "The checklist gate" |
+| `review.decide` | the user's decision on the latest review: `action`, `findingIds` | rework: new tasks and `stage: "implement"`; pass: `stage: "converge"` |
+| `converge.continue` | the user's go-ahead past the loop limit: `rounds` | patch `loopApproval`, continue the loop |
+
+`checklist.toggle` is the page's own: you never receive it, so `wait` stays blocked
+through a tick.
 
 ## Page data rules
 
-- `thread` items you patch are `"who": "agent"` only. The user's replies are merged
-  into the thread from their events automatically; do not copy them.
+- `thread` items you patch are `"who": "agent"` only. The user's replies are merged into
+  the thread from their events automatically; do not copy them.
 - Never write `state.json` with a file-write tool. A patch carries only what changed.
+  Questions, checklist items, tasks, reviews and converge reports merge by id; a document
+  field replaces the document, so send it whole.
+- A refused patch changes nothing. Read the error: each one names the rule, and each rule
+  is the user's.

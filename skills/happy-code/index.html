@@ -8,17 +8,18 @@
     :root[data-theme="dark"] {
       --bg: #0e1015; --panel: #141720; --panel-2: #1a1e2a; --border: rgba(255,255,255,0.1);
       --fg: #eef1f7; --muted: #8f98ab; --accent: #3b82f6; --accent-soft: rgba(59,130,246,0.16);
-      --ok: #10b981; --ok-soft: rgba(16,185,129,0.14); --danger: #ef4444;
+      --ok: #10b981; --ok-soft: rgba(16,185,129,0.14); --warn: #e89558; --danger: #ef4444;
     }
     :root[data-theme="light"] {
       --bg: #f6f7f9; --panel: #ffffff; --panel-2: #f1f3f7; --border: rgba(15,23,42,0.12);
       --fg: #111827; --muted: #64748b; --accent: #2563eb; --accent-soft: rgba(37,99,235,0.1);
-      --ok: #059669; --ok-soft: rgba(5,150,105,0.12); --danger: #dc2626;
+      --ok: #059669; --ok-soft: rgba(5,150,105,0.12); --warn: #b45309; --danger: #dc2626;
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif; }
     button, input, textarea, select { font: inherit; color: inherit; }
     button { cursor: pointer; }
+    button:disabled { cursor: not-allowed; opacity: 0.5; }
     .app { display: grid; grid-template-rows: 56px 1fr; height: 100vh; }
     .topbar { display: flex; align-items: center; justify-content: space-between; padding: 0 20px; border-bottom: 1px solid var(--border); background: var(--panel); }
     .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; }
@@ -47,14 +48,16 @@
     .req-item.active { border-color: var(--accent); background: var(--accent-soft); }
     .req-item-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
     .req-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .req-stage { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .req-stage { font-size: 11px; color: var(--muted); letter-spacing: 0.04em; }
     .req-actions { display: flex; gap: 6px; }
 
-    /* Center: Stage tabs + Editor + Composer */
+    /* Center: the nine stage tabs, one panel each */
     .center-pane { background: var(--bg); }
-    .tabs { display: flex; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--panel); }
-    .tab { padding: 7px 14px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--muted); font-weight: 600; }
+    .tabs { display: flex; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--panel); overflow-x: auto; }
+    .tab { flex: 0 0 auto; white-space: nowrap; padding: 7px 12px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--muted); font-weight: 600; }
     .tab[aria-selected="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--fg); }
+    /* Where the requirement is in the pipeline right now */
+    .tab[data-is-stage="true"] { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--accent); }
     .doc-editor { width: 100%; height: 100%; min-height: 300px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); resize: none; font-family: "Cascadia Code", "JetBrains Mono", monospace; font-size: 13px; line-height: 1.65; }
     .md-preview { padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); min-height: 300px; line-height: 1.7; }
     .md-preview h1, .md-preview h2, .md-preview h3 { margin: 14px 0 8px; line-height: 1.3; }
@@ -70,36 +73,83 @@
     .md-preview table { width: 100%; border-collapse: collapse; margin: 0 0 12px; font-size: 13px; display: block; overflow-x: auto; }
     .md-preview th, .md-preview td { border: 1px solid var(--border); padding: 7px 10px; text-align: left; }
     .md-preview th { background: var(--panel-2); font-weight: 600; }
+
     .task-list { display: flex; flex-direction: column; gap: 8px; }
     .task-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
+    .task-row input[type="text"] { flex: 1; background: transparent; border: none; outline: none; }
+    .task-row select { background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font-size: 12px; }
     .task-meta { flex-basis: 100%; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+    .task-meta .btn { padding: 3px 8px; }
+    .dep-input { width: 170px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel-2); font-size: 12px; }
     .tdd-badge { padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); font-weight: 600; }
     .tdd-badge[data-tdd="red"] { border-color: var(--danger); color: var(--danger); }
     .tdd-badge[data-tdd="green"] { border-color: var(--ok); color: var(--ok); }
     .tdd-badge[data-tdd="not-applicable"] { border-style: dashed; }
     :root[data-theme="light"] .tdd-badge[data-tdd="green"] { color: #047857; }
-    .task-row input[type="text"] { flex: 1; background: transparent; border: none; outline: none; }
-    .task-row select { background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font-size: 12px; }
     .task-add { display: flex; gap: 8px; margin-top: 10px; }
     .task-add input { flex: 1; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); }
+
+    /* Review checklist: under each document, and as the gate at the top of Implement */
+    .checklist { margin-top: 16px; }
+    .check-head { margin: 0 0 8px; font-size: 14px; }
+    .check-note { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
+    .check-item { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); margin-bottom: 6px; font-size: 13px; }
+    .check-item.open { border-color: var(--warn); }
+    .check-item input[type="checkbox"] { width: 16px; height: 16px; flex: 0 0 auto; }
+    .check-text { flex: 1 1 200px; }
+    .check-status { font-size: 12px; color: var(--muted); flex: 0 0 auto; }
+    .check-item.open .check-status { color: var(--warn); }
+    .check-answer { flex: 1 1 160px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel-2); font-size: 12.5px; }
+
+    /* Implement: execution order */
+    .impl-row { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); margin-bottom: 8px; display: flex; flex-direction: column; gap: 4px; }
+    .impl-row.done { opacity: 0.7; }
+    .impl-row.current { border-color: var(--accent); background: var(--accent-soft); }
+    .impl-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .impl-order { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .impl-meta { font-size: 12px; color: var(--muted); }
+    .now-badge { padding: 1px 8px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 600; }
+
+    /* Review and converge reports */
+    .report { padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); margin-bottom: 12px; }
+    .report-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+    .report-summary, .finding-detail { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
+    .finding { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); margin-bottom: 6px; display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+    .finding input[type="checkbox"] { width: 16px; height: 16px; margin-top: 3px; flex: 0 0 auto; }
+    .severity { padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; flex: 0 0 auto; }
+    .severity.sev-high { border-color: var(--danger); color: var(--danger); }
+    .severity.sev-medium { border-color: var(--warn); color: var(--warn); }
+    .severity.sev-low { color: var(--muted); }
+    .verdict { padding: 1px 8px; border-radius: 999px; border: 1px solid var(--ok); color: var(--ok); font-size: 12px; font-weight: 600; }
+    :root[data-theme="light"] .verdict { color: #047857; }
+    .verdict[data-verdict="Not converged"] { border-color: var(--danger); color: var(--danger); border-style: dashed; }
+    .gap { padding: 8px 10px; border-left: 3px solid var(--danger); background: var(--panel-2); border-radius: 0 8px 8px 0; margin-bottom: 6px; font-size: 13px; }
+    .gap .finding-detail { color: var(--fg); opacity: 0.78; }
+    .capped { padding: 10px 12px; border: 1px dashed var(--warn); border-radius: 8px; color: var(--warn); font-size: 13px; }
+
     .grill-list { display: flex; flex-direction: column; gap: 12px; }
     .q-card { padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); display: flex; flex-direction: column; gap: 10px; }
     .q-card.answered { opacity: 0.85; border-color: var(--ok); }
     .q-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .q-title { font-weight: 600; font-size: 14px; }
-    .q-body { margin: 0; color: var(--muted); font-size: 13px; white-space: pre-wrap; }
+    .q-body { margin: 0; color: var(--muted); font-size: 13px; }
     .q-options { display: flex; flex-direction: column; gap: 6px; }
     .q-opt { text-align: left; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .q-opt.selected { border-color: var(--accent); background: var(--accent-soft); }
     .q-rec { font-size: 11px; color: var(--ok); border: 1px solid var(--ok); padding: 1px 6px; border-radius: 999px; flex: 0 0 auto; }
+    :root[data-theme="light"] .q-rec { color: #047857; }
     .q-why { font-size: 12px; color: var(--muted); margin: 0; }
     .q-note { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); font-size: 13px; }
+
     .composer { padding: 12px 16px; border-top: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; gap: 8px; }
     .composer textarea { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); resize: vertical; }
     .composer-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
     .tab-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
     .tab-panel[hidden] { display: none; }
-    .panel-bar { padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--panel-2); display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: var(--muted); }
+    .panel-bar { padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--panel-2); display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--muted); }
+    .panel-bar .btn { color: var(--fg); flex: 0 0 auto; }
+    .panel-bar > span:first-child { color: var(--fg); font-weight: 600; flex: 0 0 auto; }
+    .panel-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
     /* Right: Agent status + Thread */
     .agent-card { padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2); margin-bottom: 14px; }
@@ -116,7 +166,7 @@
     .msg.agent { border-left: 3px solid var(--ok); }
     .msg-head { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
     .msg-text { margin: 0; white-space: pre-wrap; word-break: break-word; }
-    .empty { color: var(--muted); text-align: center; padding: 36px 12px; }
+    .empty { color: var(--muted); text-align: center; padding: 24px 12px; }
     .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); padding: 8px 16px; border-radius: 999px; background: var(--fg); color: var(--bg); font-size: 13px; font-weight: 600; }
     @media (max-width: 960px) { .grid { grid-template-columns: 1fr; overflow-y: auto; } .pane { border-right: none; border-bottom: 1px solid var(--border); } }
   </style>
@@ -145,61 +195,67 @@
         </div>
       </aside>
 
-      <!-- Center: Requirement Detail (4 Tabs + Composer) -->
+      <!-- Center: one tab and one panel per stage -->
       <section class="pane center-pane" aria-label="需求详情">
         <div class="pane-head">
           <h2 id="detail-title">请选择或新建一条需求</h2>
           <span class="req-stage" id="detail-stage"></span>
         </div>
-        <div class="tabs" role="tablist">
+        <div class="tabs" role="tablist" aria-label="阶段">
           <button class="tab" type="button" role="tab" data-tab="grill" aria-selected="false">0. 访谈</button>
-          <button class="tab" type="button" role="tab" data-tab="requirement" aria-selected="true">1. 需求</button>
+          <button class="tab" type="button" role="tab" data-tab="prd" aria-selected="false">1. PRD</button>
           <button class="tab" type="button" role="tab" data-tab="design" aria-selected="false">2. 设计</button>
-          <button class="tab" type="button" role="tab" data-tab="plan" aria-selected="false">3. 计划</button>
-          <button class="tab" type="button" role="tab" data-tab="tasks" aria-selected="false">4. 任务</button>
+          <button class="tab" type="button" role="tab" data-tab="spec" aria-selected="false">3. Spec</button>
+          <button class="tab" type="button" role="tab" data-tab="plan" aria-selected="false">4. Plan</button>
+          <button class="tab" type="button" role="tab" data-tab="tasks" aria-selected="false">5. Task</button>
+          <button class="tab" type="button" role="tab" data-tab="implement" aria-selected="false">6. Implement</button>
+          <button class="tab" type="button" role="tab" data-tab="review" aria-selected="false">7. Review</button>
+          <button class="tab" type="button" role="tab" data-tab="converge" aria-selected="false">8. Converge</button>
         </div>
         <div class="empty" id="center-empty">在左侧新建或选择一条需求开始协作。</div>
 
-        <!-- Panel 0: Grill -->
+        <!-- 0. 访谈 -->
         <div class="tab-panel" id="panel-grill" hidden>
           <div class="panel-bar">
-            <span id="grill-progress">访谈进度：0 / 0</span>
-            <span>逐题点选或补充，完成后发给 Agent</span>
+            <span id="grill-progress">访谈进度：第 1 轮 · 已答 0 / 共 0 题</span>
+            <span class="panel-hint">每轮最多 3 个相互独立的问题；逐题点选或补充后发给 Agent</span>
           </div>
           <div class="pane-body"><div class="grill-list" id="grill-view"></div></div>
           <div class="composer">
             <textarea id="grill-note" rows="2" placeholder="对本轮访谈的整体补充说明（可选）…"></textarea>
             <div class="composer-actions">
-              <button class="btn ghost" id="grill-finish" type="button">提前生成需求</button>
+              <button class="btn ghost" id="grill-finish" type="button">提前生成 PRD</button>
               <button class="btn primary" id="grill-send" type="button">发送本轮回答给 Agent</button>
             </div>
           </div>
         </div>
 
-        <!-- Panel 1-3: Doc (Requirement / Design / Plan) -->
+        <!-- 1–4. PRD / 设计 / Spec / Plan -->
         <div class="tab-panel" id="panel-doc" hidden>
           <div class="panel-bar">
-            <span id="doc-bar-label">文档审阅</span>
+            <span id="doc-bar-label"></span>
+            <span class="panel-hint" id="doc-hint"></span>
             <button class="btn icon" id="toggle-edit-mode" type="button">编辑</button>
           </div>
           <div class="pane-body">
             <div class="md-preview" id="doc-preview"></div>
             <textarea class="doc-editor" id="doc-editor" hidden placeholder="在此编辑 Markdown 内容…"></textarea>
+            <section class="checklist" id="doc-checklist" aria-label="审阅清单"></section>
           </div>
           <div class="composer">
             <textarea id="doc-reply" rows="2" placeholder="输入对当前文档的修改意见…"></textarea>
             <div class="composer-actions">
               <button class="btn" id="doc-send" type="button">发送修改意见给 Agent</button>
-              <button class="btn ok" id="doc-approve" type="button">批准并进入下一阶段</button>
+              <button class="btn ok" id="doc-approve" type="button"></button>
             </div>
           </div>
         </div>
 
-        <!-- Panel 4: Tasks -->
+        <!-- 5. Task: review and adjust the list and its dependencies -->
         <div class="tab-panel" id="panel-tasks" hidden>
           <div class="panel-bar">
             <span id="tasks-progress">任务进度：0 / 0</span>
-            <span id="tasks-suite">完整测试：尚未运行</span>
+            <span class="panel-hint">任务按依赖顺序逐个执行；可调整标题、状态和依赖后同步给 Agent</span>
           </div>
           <div class="pane-body">
             <div class="task-list" id="task-list"></div>
@@ -207,12 +263,67 @@
               <input id="task-new-title" type="text" placeholder="添加一条新任务…" autocomplete="off">
               <button class="btn" type="submit">添加任务</button>
             </form>
+            <section class="checklist" id="tasks-checklist" aria-label="审阅清单"></section>
           </div>
           <div class="composer">
-            <textarea id="tasks-reply" rows="2" placeholder="给正在执行任务的 Agent 留言或补充要求…"></textarea>
+            <textarea id="tasks-reply" rows="2" placeholder="调整任务清单或依赖的说明…"></textarea>
             <div class="composer-actions">
               <button class="btn" id="tasks-send" type="button">同步任务调整给 Agent</button>
-              <button class="btn ok" id="tasks-approve" type="button">确认验收完成</button>
+              <button class="btn ok" id="tasks-approve" type="button">批准任务清单并进入 Implement</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 6. Implement: checklist gate + execution order -->
+        <div class="tab-panel" id="panel-implement" hidden>
+          <div class="panel-bar">
+            <span id="implement-progress">执行进度：0 / 0</span>
+            <span class="panel-hint" id="implement-suite">完整测试：尚未运行</span>
+          </div>
+          <div class="pane-body" id="implement-body">
+            <section class="checklist" style="margin-top: 0" id="gate-checklist" aria-label="审阅清单门禁"></section>
+            <section aria-label="执行顺序">
+              <h3 class="check-head">执行顺序（按依赖排列）</h3>
+              <div id="implement-list"></div>
+            </section>
+          </div>
+          <div class="composer">
+            <textarea id="implement-reply" rows="2" placeholder="给正在执行的 Agent 留言或补充要求…"></textarea>
+            <div class="composer-actions">
+              <button class="btn" id="implement-send" type="button">发送给 Agent</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 7. Review: reports and your decision -->
+        <div class="tab-panel" id="panel-review" hidden>
+          <div class="panel-bar">
+            <span>审查报告</span>
+            <span class="panel-hint" id="review-progress"></span>
+          </div>
+          <div class="pane-body"><div id="review-list"></div></div>
+          <div class="composer">
+            <textarea id="review-note" rows="2" placeholder="要改的话，补充说明（可选）…"></textarea>
+            <div class="composer-actions">
+              <button class="btn" id="review-rework" type="button">有问题，要改（追加为任务）</button>
+              <button class="btn ok" id="review-pass" type="button">通过，进入收敛</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 8. Converge: the loop and the final confirmation -->
+        <div class="tab-panel" id="panel-converge" hidden>
+          <div class="panel-bar">
+            <span>收敛报告</span>
+            <span class="panel-hint" id="converge-progress"></span>
+          </div>
+          <div class="pane-body"><div id="converge-list"></div></div>
+          <div class="composer">
+            <textarea id="converge-reply" rows="2" placeholder="补充说明（可选）…"></textarea>
+            <div class="composer-actions">
+              <button class="btn" id="converge-send" type="button">发送给 Agent</button>
+              <button class="btn" id="converge-continue" type="button" hidden>继续循环</button>
+              <button class="btn ok" id="converge-confirm" type="button" hidden>确认完成</button>
             </div>
           </div>
         </div>
@@ -236,9 +347,31 @@
   <div class="toast" id="toast" hidden></div>
 
   <script>
+    // The pipeline: 访谈 → PRD → 设计 → Spec → Plan → Task → Implement → Review → Converge.
+    const STAGES = ["grill", "prd", "design", "spec", "plan", "tasks", "implement", "review", "converge"];
+    const STAGE_LABEL = {
+      grill: "0. 访谈", prd: "1. PRD", design: "2. 设计", spec: "3. Spec", plan: "4. Plan",
+      tasks: "5. Task", implement: "6. Implement", review: "7. Review", converge: "8. Converge", done: "已完成",
+    };
+    // The four documents. PRD and 设计 are for people; Spec says what and why; Plan says how.
+    const DOCS = {
+      prd: { bar: "1. PRD · 需求文档", hint: "给人看：背景、目标用户、要解决的问题、目标与成功指标、范围与非目标", approve: "批准 PRD 并进入设计" },
+      design: { bar: "2. 设计文档", hint: "给人看：信息架构、页面与流程、关键交互、视觉方向", approve: "批准设计并进入 Spec" },
+      spec: { bar: "3. Spec · 功能规格", hint: "要做成什么样：只写 what & why，不写技术栈", approve: "批准 Spec 并进入 Plan" },
+      plan: { bar: "4. Plan · 实现计划", hint: "怎么实现：技术栈、架构、数据模型、API、组件树、测试缝", approve: "批准计划并进入任务" },
+    };
+    // Same limit as CONVERGE_LOOP_LIMIT in server.mjs.
+    const CONVERGE_LOOP_LIMIT = 3;
+    // Same wording as eventText() in server.mjs, which later replaces the page's local message.
+    const STAGE_NAME = {
+      grill: "访谈", prd: "PRD", design: "设计", spec: "Spec", plan: "Plan",
+      tasks: "任务清单", implement: "Implement", review: "Review", converge: "Converge",
+    };
+
     const state = {
       data: { project: "project", agent: { status: "idle", message: "", handled: 0 }, activeId: null, requirements: [] },
       selectedId: null,
+      knownStage: "",
       activeTab: "grill",
       editMode: false,
       dirtyDoc: false,
@@ -246,10 +379,59 @@
       dirtyTasks: false,
       stagedAnswers: {},
       sentAnswers: {},
+      checkDrafts: {},
+      toggleInFlight: 0,
       lastStateJson: "",
     };
 
     const $ = (id) => document.getElementById(id);
+
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+    function mdNode(className, text) {
+      const node = el("div", className);
+      node.innerHTML = renderBlockMd(text);
+      return node;
+    }
+    // True while the user is typing in a text field inside `container`, so a poll never rebuilds it.
+    function isTypingIn(container) {
+      const active = document.activeElement;
+      if (!active || !container.contains(active)) return false;
+      return active.tagName === "TEXTAREA" || (active.tagName === "INPUT" && active.type === "text");
+    }
+    // A poll that arrives while the user is inside a field must not rebuild it under their caret.
+    // The skipped render is remembered, and caught up as soon as focus leaves.
+    function deferRender(container, isBusy = () => isTypingIn(container)) {
+      if (!isBusy()) return false;
+      container.dataset.stale = "true";
+      return true;
+    }
+    document.addEventListener("focusout", () => {
+      if (!document.querySelector('[data-stale="true"]')) return;
+      // Once focus has settled: it may have moved straight into another field of the same panel.
+      setTimeout(() => {
+        const stale = document.querySelectorAll('[data-stale="true"]');
+        if (!stale.length) return;
+        for (const node of stale) delete node.dataset.stale;
+        renderCenter();
+      }, 0);
+    });
+    function noteUserMessage(req, stage, action, text) {
+      req.thread = [...(req.thread || []), { who: "user", stage, action, text }];
+    }
+    async function post(payload) {
+      try {
+        await postEvent(payload);
+        return true;
+      } catch {
+        showToast("发送失败，请重试");
+        return false;
+      }
+    }
 
     function escHtml(s) {
       return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -312,11 +494,11 @@
       return out.join("");
     }
     function showToast(text) {
-      const el = $("toast");
-      el.textContent = text;
-      el.hidden = false;
+      const node = $("toast");
+      node.textContent = text;
+      node.hidden = false;
       clearTimeout(showToast._t);
-      showToast._t = setTimeout(() => { el.hidden = true; }, 2200);
+      showToast._t = setTimeout(() => { node.hidden = true; }, 2200);
     }
 
     async function postEvent(payload) {
@@ -360,7 +542,8 @@
           state.dirtyTasks = false;
           state.stagedAnswers = {};
           state.sentAnswers = {};
-          state.activeTab = ["grill", "requirement", "design", "plan", "tasks"].includes(req.stage) ? req.stage : "requirement";
+          state.knownStage = req.stage;
+          state.activeTab = STAGES.includes(req.stage) ? req.stage : "converge";
           render();
         });
         const top = document.createElement("div");
@@ -370,7 +553,7 @@
         title.textContent = req.title;
         const stage = document.createElement("span");
         stage.className = "req-stage";
-        stage.textContent = req.stage;
+        stage.textContent = STAGE_LABEL[req.stage] || req.stage;
         top.append(title, stage);
 
         const actions = document.createElement("div");
@@ -397,7 +580,11 @@
         delBtn.addEventListener("click", async (e) => {
           e.stopPropagation();
           state.data.requirements = state.data.requirements.filter((r) => r.id !== req.id);
-          if (state.selectedId === req.id) state.selectedId = state.data.requirements[0]?.id || null;
+          if (state.selectedId === req.id) {
+            state.selectedId = state.data.requirements[0]?.id || null;
+            state.knownStage = state.data.requirements[0]?.stage || "";
+            state.activeTab = state.data.requirements[0] ? (STAGES.includes(state.knownStage) ? state.knownStage : "converge") : "grill";
+          }
           render();
           await postEvent({ kind: "req.delete", id: req.id });
           showToast("已删除并通知 Agent");
@@ -412,43 +599,51 @@
       const req = currentReq();
       for (const btn of document.querySelectorAll("[data-tab]")) {
         btn.setAttribute("aria-selected", String(btn.dataset.tab === state.activeTab));
+        btn.dataset.isStage = String(Boolean(req) && btn.dataset.tab === req.stage);
       }
-      const isDocTab = Boolean(req && ["requirement", "design", "plan"].includes(state.activeTab));
+      const isDocTab = Boolean(req && DOCS[state.activeTab]);
       $("center-empty").hidden = Boolean(req);
       $("panel-grill").hidden = !req || state.activeTab !== "grill";
       $("panel-doc").hidden = !isDocTab;
       $("panel-tasks").hidden = !req || state.activeTab !== "tasks";
+      $("panel-implement").hidden = !req || state.activeTab !== "implement";
+      $("panel-review").hidden = !req || state.activeTab !== "review";
+      $("panel-converge").hidden = !req || state.activeTab !== "converge";
       $("detail-title").textContent = req ? req.title : "请选择或新建一条需求";
-      $("detail-stage").textContent = req ? `当前阶段：${req.stage}` : "";
+      $("detail-stage").textContent = req ? `当前阶段：${STAGE_LABEL[req.stage] || req.stage}` : "";
       if (!req) return;
 
       if (state.activeTab === "grill") {
         updateGrillBar(req);
         renderGrill(req);
       } else if (isDocTab) {
-        const labels = {
-          requirement: { bar: "1. 需求文档", approve: "批准需求并进入设计" },
-          design: { bar: "2. 设计文档", approve: "批准设计并进入计划" },
-          plan: { bar: "3. 实施计划", approve: "批准计划并进入任务" },
-        };
-        $("doc-bar-label").textContent = labels[state.activeTab].bar;
-        $("doc-approve").textContent = labels[state.activeTab].approve;
+        const info = DOCS[state.activeTab];
+        $("doc-bar-label").textContent = info.bar;
+        $("doc-hint").textContent = info.hint;
+        $("doc-hint").title = info.hint;
+        $("doc-approve").textContent = info.approve;
         $("doc-preview").hidden = state.editMode;
         $("doc-editor").hidden = !state.editMode;
         $("toggle-edit-mode").textContent = state.editMode ? "预览" : "编辑";
         if (!state.dirtyDoc) $("doc-editor").value = req[state.activeTab] || "";
         if (!state.editMode) $("doc-preview").innerHTML = renderBlockMd($("doc-editor").value);
+        renderChecklist($("doc-checklist"), req, { stage: state.activeTab });
       } else if (state.activeTab === "tasks") {
         if (!state.dirtyTasks) state.localTasks = structuredClone(req.tasks || []);
         const doneCount = state.localTasks.filter((t) => t.status === "done").length;
-        $("tasks-progress").textContent = `任务进度：已完成 ${doneCount} / 共 ${state.localTasks.length} 项`;
-        const suite = req.suite;
-        $("tasks-suite").textContent = suite
-          ? `完整测试（${suite.command}）：${suite.passed} 通过 / ${suite.failed} 失败`
-          : "完整测试：尚未运行";
+        $("tasks-progress").textContent = `任务清单：已完成 ${doneCount} / 共 ${state.localTasks.length} 项`;
         renderTasks();
+        renderChecklist($("tasks-checklist"), req, { stage: "tasks" });
+      } else if (state.activeTab === "implement") {
+        renderImplement(req);
+      } else if (state.activeTab === "review") {
+        renderReview(req);
+      } else if (state.activeTab === "converge") {
+        renderConverge(req);
       }
     }
+
+    // ---- 0. 访谈 ----
 
     // staged: being edited, goes out with the next send. sent: already sent, shown until the
     // agent confirms it with status "answered". merged: what the card displays.
@@ -461,32 +656,31 @@
       return { confirmed, sent, staged, merged: { ...(q.answer || {}), ...sent, ...staged }, isStaged, isSent };
     }
 
-    // One primary button per round, like grill-with-ui. "Generate requirement" only becomes
-    // prominent once the agent says the interview has converged (grillReady).
+    // One primary button per round, like grill-with-ui. "Generate PRD" only becomes prominent
+    // once the agent says the interview has converged (grillReady).
     function updateGrillBar(req) {
       const views = (req.questions || []).map(answerView);
       const stagedCount = views.filter((v) => v.isStaged).length;
       const answered = views.filter((v) => v.confirmed || v.isStaged || v.isSent).length;
-      const total = views.length;
       const round = (req.questions || []).reduce((max, q) => Math.max(max, Number(q.round) || 1), 1);
-      $("grill-progress").textContent = `访谈进度：第 ${round} 轮 · 已答 ${answered} / 共 ${total} 题`;
+      $("grill-progress").textContent = `访谈进度：第 ${round} 轮 · 已答 ${answered} / 共 ${views.length} 题`;
       $("grill-send").textContent = `发送本轮回答给 Agent（已作答 ${stagedCount} 题）`;
       const finish = $("grill-finish");
       const ready = req.grillReady === true;
       finish.className = ready ? "btn ok" : "btn ghost";
-      finish.textContent = ready ? "确认并生成需求" : "提前生成需求";
-      finish.title = ready ? "所有关键问题已收敛，可以生成需求" : "访谈尚未收敛；未回答的问题会按假设写进需求";
+      finish.textContent = ready ? "确认并生成 PRD" : "提前生成 PRD";
+      finish.title = ready ? "所有关键问题已收敛，可以生成 PRD" : "访谈尚未收敛；未回答的问题会按假设写进 PRD";
     }
 
     function renderGrill(req) {
       const container = $("grill-view");
-      if (container.contains(document.activeElement) && document.activeElement?.tagName === "INPUT") return;
+      if (deferRender(container)) return;
       container.replaceChildren();
       const questions = req.questions || [];
       if (questions.length === 0) {
         const empty = document.createElement("div");
         empty.className = "empty";
-        empty.textContent = "等待 Agent 提出访谈问题，或直接切到 1. 需求编写。";
+        empty.textContent = "等待 Agent 提出访谈问题。";
         container.append(empty);
         return;
       }
@@ -568,15 +762,149 @@
       }
     }
 
+    // Same wording as eventText() in server.mjs, which later replaces this local message.
+    function grillSummary(eventKind, text, answers) {
+      if (text) return text;
+      const parts = answers.map((a) => `${a.id.toUpperCase()} ${[a.option, a.text].filter(Boolean).join("：")}`);
+      if (eventKind === "grill.finish") return parts.length ? `结束访谈，回答 ${parts.join("；")}` : "结束访谈";
+      return parts.length ? `已作答 ${parts.join("；")}` : "";
+    }
+
+    async function sendGrill(eventKind) {
+      const req = currentReq();
+      if (!req) return showToast("请先选择一条需求");
+      const text = $("grill-note").value.trim();
+      // Each answer goes out complete, so the agent can store it as-is.
+      const byId = new Map((req.questions || []).map((q) => [q.id, q]));
+      const answers = Object.keys(state.stagedAnswers)
+        .map((qid) => ({ id: qid, ...answerView(byId.get(qid) || { id: qid, status: "open" }).merged }))
+        .filter((a) => a.option || String(a.text || "").trim());
+      if (eventKind === "grill.send" && answers.length === 0 && !text) {
+        return showToast("请先点选选项或填写补充，再发送本轮回答");
+      }
+      if (!(await post({ kind: eventKind, id: req.id, stage: "grill", answers, text }))) return;
+      noteUserMessage(req, "grill", eventKind, grillSummary(eventKind, text, answers));
+      for (const a of answers) state.sentAnswers[a.id] = { ...(a.option ? { option: a.option } : {}), ...(a.text ? { text: a.text } : {}) };
+      state.stagedAnswers = {};
+      $("grill-note").value = "";
+      render();
+      showToast(eventKind === "grill.finish" ? "已结束访谈，Agent 正在生成 PRD" : "访谈回答已发送给 Agent");
+    }
+
+    // ---- Review checklist (1–5, and the gate in 6) ----
+
+    // The checklist belongs to the user: a tick goes straight to events.jsonl and the server folds
+    // it into state, so it never costs an agent turn. In Implement an open item can also be answered.
+    function renderChecklist(container, req, { stage, answerable = false } = {}) {
+      container.replaceChildren();
+      const items = (req.checklist || []).filter((c) => !stage || c.stage === stage);
+      container.append(el("h3", "check-head", stage ? "审阅清单" : "审阅清单门禁"));
+      if (!items.length) {
+        container.append(el("p", "empty", stage ? "Agent 没有为这份文档附审阅清单。" : "还没有审阅清单。"));
+        return;
+      }
+      if (answerable) container.append(el("p", "check-note", "未勾选也未回答的项会拦住 Implement：Agent 会先逐条询问。"));
+      for (const item of items) {
+        const open = !item.checked && !item.resolved;
+        const row = el("div", "check-item" + (open ? " open" : ""));
+        row.dataset.checkItem = item.id;
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.checked = Boolean(item.checked);
+        box.setAttribute("aria-label", item.text);
+        box.addEventListener("change", () => toggleChecklist(req, item, box.checked));
+        const text = el("span", "check-text", item.text);
+        text.addEventListener("click", () => {
+          if (isTypingIn(row)) return;
+          box.checked = !box.checked;
+          toggleChecklist(req, item, box.checked);
+        });
+        row.append(box, text);
+        if (item.resolved) row.append(el("span", "check-status", `已回答：${item.resolved}`));
+        else if (item.checked) row.append(el("span", "check-status", "已勾选"));
+        else if (answerable) {
+          row.append(el("span", "check-status", "待确认"));
+          const answer = document.createElement("input");
+          answer.type = "text";
+          answer.className = "check-answer";
+          answer.dataset.checkAnswer = item.id;
+          answer.placeholder = "回答或补充说明…";
+          // Keep the draft across re-renders: it would otherwise vanish when focus leaves the field.
+          answer.value = state.checkDrafts[item.id] || "";
+          answer.addEventListener("input", () => { state.checkDrafts[item.id] = answer.value; });
+          const send = el("button", "btn icon", "回答");
+          send.type = "button";
+          send.dataset.checkAnswerBtn = item.id;
+          send.addEventListener("click", () => answerChecklist(req, item, answer.value));
+          row.append(answer, send);
+        }
+        container.append(row);
+      }
+    }
+
+    async function toggleChecklist(req, item, checked) {
+      // A poll that lands while the tick is being saved would still show the old state.
+      state.toggleInFlight += 1;
+      try {
+        await postEvent({ kind: "checklist.toggle", id: req.id, stage: item.stage, itemId: item.id, checked });
+        item.checked = checked;
+      } catch {
+        showToast("勾选保存失败，请重试");
+      } finally {
+        state.toggleInFlight -= 1;
+      }
+      renderCenter();
+    }
+
+    async function answerChecklist(req, item, text) {
+      const answer = text.trim();
+      if (!answer) return showToast("请先填写回答，或直接勾选这一项");
+      // The message is the event text too, so the thread reads the same before and after a reload.
+      const message = `确认清单项「${item.text}」：${answer}`;
+      if (!(await post({ kind: "checklist.answer", id: req.id, stage: "implement", itemId: item.id, text: message }))) return;
+      delete state.checkDrafts[item.id];
+      noteUserMessage(req, "implement", "checklist.answer", message);
+      render();
+      showToast("已回答，Agent 记录后会继续");
+    }
+
+    // Approving is the user's call: open checklist items warn, they do not block.
+    function confirmOpenItems(req, stage, label) {
+      const open = (req.checklist || []).filter((c) => c.stage === stage && !c.checked && !c.resolved);
+      return open.length === 0 || confirm(`「${label}」的审阅清单还有 ${open.length} 项未勾选，仍要批准吗？`);
+    }
+
+    // ---- 1–4. Documents ----
+
+    async function sendDoc(kind) {
+      const req = currentReq();
+      if (!req) return showToast("请先选择一条需求");
+      if (kind === "stage.approve" && !confirmOpenItems(req, state.activeTab, DOCS[state.activeTab].bar)) return;
+      const text = $("doc-reply").value.trim();
+      const content = $("doc-editor").value;
+      if (!(await post({ kind, id: req.id, stage: state.activeTab, text, content }))) return;
+      noteUserMessage(req, state.activeTab, kind === "stage.approve" ? "approve" : "feedback", text || (kind === "stage.approve" ? `已批准「${STAGE_NAME[state.activeTab]}」` : "已提交编辑"));
+      req[state.activeTab] = content;
+      $("doc-reply").value = "";
+      state.dirtyDoc = false;
+      render();
+      showToast(kind === "stage.approve" ? "已批准并通知 Agent 进入下一阶段" : "修改意见已发送给 Agent");
+    }
+
+    // ---- 5. Task ----
+
+    function tddBadge(task) {
+      const badge = el("span", "tdd-badge", task.tdd === "red" ? "红 · 已写出失败测试" : task.tdd === "green" ? "绿 · 测试通过" : "不适用 · 未经测试");
+      badge.dataset.tdd = task.tdd;
+      return badge;
+    }
+
     function renderTasks() {
       const list = $("task-list");
-      if (list.contains(document.activeElement) && (document.activeElement?.tagName === "INPUT" || document.activeElement?.tagName === "SELECT")) return;
+      if (deferRender(list, () => list.contains(document.activeElement) && ["INPUT", "SELECT"].includes(document.activeElement?.tagName || ""))) return;
       list.replaceChildren();
       if (state.localTasks.length === 0) {
-        const empty = document.createElement("div");
-        empty.className = "empty";
-        empty.textContent = "暂无任务，可在下方添加或等待 Agent 生成。";
-        list.append(empty);
+        list.append(el("div", "empty", "暂无任务，可在下方添加或等待 Agent 从 Plan 生成。"));
         return;
       }
       for (const task of state.localTasks) {
@@ -602,63 +930,284 @@
         const input = document.createElement("input");
         input.type = "text";
         input.value = task.title;
+        input.setAttribute("aria-label", "任务标题");
         input.addEventListener("input", () => { task.title = input.value; state.dirtyTasks = true; });
-        const del = document.createElement("button");
+        const del = el("button", "btn icon danger", "删");
         del.type = "button";
-        del.className = "btn icon danger";
-        del.textContent = "删";
+        del.dataset.deleteTask = task.id;
         del.addEventListener("click", () => {
           state.localTasks = state.localTasks.filter((t) => t.id !== task.id);
+          // Nothing may depend on a task that is gone: the server would refuse the list.
+          for (const other of state.localTasks) other.dependsOn = (other.dependsOn || []).filter((dep) => dep !== task.id);
           state.dirtyTasks = true;
           renderTasks();
         });
         row.append(select, input, del);
 
-        // Test-first progress: which approved seam the task tests, and whether its test is red or green.
-        const meta = document.createElement("div");
-        meta.className = "task-meta";
-        if (task.seam) {
-          const seam = document.createElement("span");
-          seam.textContent = `测试缝：${task.seam}`;
-          meta.append(seam);
-        }
+        // What the task tests, its TDD state, and what must finish before it can start.
+        const meta = el("div", "task-meta");
+        if (task.seam) meta.append(el("span", "", `测试缝：${task.seam}`));
         if (task.tdd) {
-          const badge = document.createElement("span");
-          badge.className = "tdd-badge";
-          badge.dataset.tdd = task.tdd;
-          badge.textContent = task.tdd === "red" ? "红 · 已写出失败测试" : task.tdd === "green" ? "绿 · 测试通过" : "不适用 · 未经测试";
-          meta.append(badge);
+          meta.append(tddBadge(task));
           if (task.tdd === "not-applicable") {
-            const reason = document.createElement("span");
-            reason.textContent = `原因：${task.tddReason || "未说明"}`;
-            meta.append(reason);
-            const veto = document.createElement("button");
+            meta.append(el("span", "", `原因：${task.tddReason || "未说明"}`));
+            const veto = el("button", "btn icon danger", "否决，要求先写测试");
             veto.type = "button";
-            veto.className = "btn icon danger";
-            veto.textContent = "否决，要求先写测试";
             veto.dataset.vetoTask = task.id;
             veto.addEventListener("click", async () => {
               const req = currentReq();
               if (!req) return;
               const text = `否决「不适用」：${task.title}（${task.id}）请按 TDD 先写测试`;
-              try {
-                await postEvent({ kind: "task.veto", id: req.id, stage: "tasks", taskId: task.id, text, tasks: state.localTasks });
-              } catch {
-                return showToast("发送失败，请重试");
-              }
-              req.thread = [...(req.thread || []), { who: "user", stage: "tasks", action: "veto", text }];
+              if (!(await post({ kind: "task.veto", id: req.id, stage: "tasks", taskId: task.id, text, ...taskPayload(req) }))) return;
+              noteUserMessage(req, "tasks", "veto", text);
               render();
               showToast("已否决，Agent 会先补测试");
             });
             meta.append(veto);
           }
         } else {
-          meta.append(Object.assign(document.createElement("span"), { textContent: "尚未写测试" }));
+          meta.append(el("span", "", "尚未写测试"));
         }
+        meta.append(el("span", "", "依赖："));
+        const deps = document.createElement("input");
+        deps.type = "text";
+        deps.className = "dep-input";
+        deps.value = (task.dependsOn || []).join(", ");
+        deps.placeholder = "任务 ID，逗号分隔；留空表示无依赖";
+        deps.setAttribute("aria-label", `${task.id} 的依赖`);
+        deps.addEventListener("change", () => {
+          task.dependsOn = deps.value.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean);
+          state.dirtyTasks = true;
+        });
+        meta.append(deps);
+        if (task.note) meta.append(el("span", "", `说明：${task.note}`));
         row.append(meta);
         list.append(row);
       }
     }
+
+    // The page holds the whole list. The agent mirrors it as a merge by id plus the ids removed here.
+    function taskPayload(req) {
+      const kept = new Set(state.localTasks.map((t) => t.id));
+      return {
+        tasks: state.localTasks,
+        removedTaskIds: (req.tasks || []).filter((t) => !kept.has(t.id)).map((t) => t.id),
+      };
+    }
+
+    async function sendTasks(kind) {
+      const req = currentReq();
+      if (!req) return showToast("请先选择一条需求");
+      if (kind === "stage.approve" && !confirmOpenItems(req, "tasks", "任务清单")) return;
+      const text = $("tasks-reply").value.trim();
+      if (!(await post({ kind, id: req.id, stage: "tasks", text, ...taskPayload(req) }))) return;
+      noteUserMessage(req, "tasks", kind === "stage.approve" ? "approve" : "feedback", text || (kind === "stage.approve" ? "已批准「任务清单」" : "已同步任务调整"));
+      req.tasks = structuredClone(state.localTasks);
+      $("tasks-reply").value = "";
+      state.dirtyTasks = false;
+      render();
+      showToast(kind === "stage.approve" ? "已批准任务清单，Agent 会先核对审阅清单门禁再开始实现" : "任务调整已同步给 Agent");
+    }
+
+    // ---- 6. Implement ----
+
+    // Tasks in the order they can run: each one after everything it depends on.
+    function topoOrder(tasks) {
+      const placed = new Set();
+      const ordered = [];
+      // Take the first unplaced task in list order whose dependencies are all placed already.
+      while (ordered.length < tasks.length) {
+        const next = tasks.find((t) => !placed.has(t.id) && (t.dependsOn || []).every((dep) => placed.has(dep)));
+        // Nothing qualifies when a dependency is missing or cyclic. The server refuses such lists.
+        if (!next) break;
+        placed.add(next.id);
+        ordered.push(next);
+      }
+      return [...ordered, ...tasks.filter((t) => !placed.has(t.id))];
+    }
+
+    function renderImplement(req) {
+      const body = $("implement-body");
+      if (deferRender(body)) return;
+      const tasks = req.tasks || [];
+      const doneCount = tasks.filter((t) => t.status === "done").length;
+      $("implement-progress").textContent = `执行进度：已完成 ${doneCount} / 共 ${tasks.length} 项`;
+      const suite = req.suite;
+      $("implement-suite").textContent = suite
+        ? `完整测试（${suite.command}）：${suite.passed} 通过 / ${suite.failed} 失败`
+        : "完整测试：尚未运行";
+      renderChecklist($("gate-checklist"), req, { answerable: true });
+
+      const list = $("implement-list");
+      list.replaceChildren();
+      if (!tasks.length) {
+        list.append(el("div", "empty", "还没有任务。"));
+        return;
+      }
+      const done = new Set(tasks.filter((t) => t.status === "done").map((t) => t.id));
+      const byId = new Map(tasks.map((t) => [t.id, t]));
+      const ordered = topoOrder(tasks);
+      // What the agent is on right now, or else the next task that is free to start.
+      const active = ordered.find((t) => t.status === "doing")
+        || ordered.find((t) => t.status !== "done" && (t.dependsOn || []).every((dep) => done.has(dep)));
+      ordered.forEach((task, index) => {
+        const isDone = task.status === "done";
+        const waiting = (task.dependsOn || []).filter((dep) => !done.has(dep));
+        const row = el("div", "impl-row" + (isDone ? " done" : "") + (task === active ? " current" : ""));
+        row.dataset.implTask = task.id;
+        const title = el("div", "impl-title");
+        title.append(el("span", "impl-order", `${index + 1}.`), el("strong", "", `${task.id} ${task.title}`));
+        title.append(el("span", "req-stage", isDone ? "已完成" : task.status === "doing" ? "进行中" : "待办"));
+        if (task === active) title.append(el("span", "now-badge", task.status === "doing" ? "正在执行" : "下一个执行"));
+        if (task.tdd) title.append(tddBadge(task));
+        row.append(title);
+        const deps = (task.dependsOn || []).map((dep) => (byId.has(dep) ? dep : `${dep}（不存在）`));
+        const meta = [deps.length ? `依赖：${deps.join("、")}` : "无依赖"];
+        if (waiting.length) meta.push(`等待：${waiting.join("、")}`);
+        if (task.seam) meta.push(`测试缝：${task.seam}`);
+        if (task.note) meta.push(`说明：${task.note}`);
+        row.append(el("div", "impl-meta", meta.join(" · ")));
+        list.append(row);
+      });
+    }
+
+    async function sendImplement() {
+      const req = currentReq();
+      if (!req) return showToast("请先选择一条需求");
+      const text = $("implement-reply").value.trim();
+      if (!text) return showToast("请先填写要发给 Agent 的内容");
+      if (!(await post({ kind: "stage.send", id: req.id, stage: "implement", text }))) return;
+      noteUserMessage(req, "implement", "feedback", text);
+      $("implement-reply").value = "";
+      render();
+      showToast("已发送给 Agent");
+    }
+
+    // ---- 7. Review ----
+
+    const SEVERITY = { high: "高", medium: "中", low: "低" };
+
+    function renderReview(req) {
+      const list = $("review-list");
+      list.replaceChildren();
+      const reports = req.reviews || [];
+      // The user decides on a report once: findings they accept become tasks, or the code passes.
+      const canDecide = req.stage === "review" && reports.some((r) => !r.decision);
+      $("review-progress").textContent = reports.length ? `共 ${reports.length} 份报告` : "";
+      $("review-rework").disabled = !canDecide;
+      $("review-pass").disabled = !canDecide;
+      if (!reports.length) {
+        list.append(el("div", "empty", "实现完成后，Agent 会在这里提交对照 Spec 和 Plan 的审查报告。"));
+        return;
+      }
+      for (const report of reports) {
+        const open = !report.decision && canDecide;
+        const card = el("article", "report");
+        card.dataset.reportId = report.id;
+        const head = el("div", "report-head");
+        head.append(el("strong", "", `审查报告 ${report.id}`));
+        head.append(el("span", "req-stage", report.decision
+          ? (report.decision.action === "pass" ? "你的决定：通过" : "你的决定：要改")
+          : open ? "待你决定：勾选认可的发生，或选择通过" : ""));
+        card.append(head);
+        if (report.summary) card.append(mdNode("report-summary", report.summary));
+        if (!report.findings.length) card.append(el("p", "empty", "没有发现问题。"));
+        for (const finding of report.findings) {
+          const row = el("div", "finding");
+          row.dataset.findingId = finding.id;
+          if (open) {
+            const box = document.createElement("input");
+            box.type = "checkbox";
+            box.checked = true;
+            box.dataset.finding = finding.id;
+            box.title = "勾选表示认可这条发现，它会追加为新任务";
+            row.append(box);
+          }
+          row.append(el("span", `severity sev-${finding.severity}`, SEVERITY[finding.severity] || finding.severity));
+          row.append(el("strong", "", finding.title));
+          if (finding.detail) row.append(mdNode("finding-detail", finding.detail));
+          if (finding.taskIds?.length) row.append(el("span", "req-stage", `涉及任务：${finding.taskIds.join("、")}`));
+          card.append(row);
+        }
+        list.append(card);
+      }
+    }
+
+    async function decideReview(action) {
+      const req = currentReq();
+      if (!req) return showToast("请先选择一条需求");
+      const findingIds = [...document.querySelectorAll("#review-list input[data-finding]:checked")].map((box) => box.dataset.finding);
+      if (action === "rework" && !findingIds.length) return showToast("请至少勾选一条要改的发现，或选择“通过”");
+      const text = $("review-note").value.trim();
+      if (!(await post({ kind: "review.decide", id: req.id, stage: "review", action, findingIds, text }))) return;
+      noteUserMessage(req, "review", "review.decide", text || (action === "pass" ? "审查结论：通过，进入收敛" : `审查结论：要改（${findingIds.length} 条发现）`));
+      $("review-note").value = "";
+      render();
+      showToast(action === "pass" ? "已通过，Agent 会进入收敛检查" : "已要求修改，Agent 会把认可的发现追加为任务");
+    }
+
+    // ---- 8. Converge ----
+
+    function renderConverge(req) {
+      const list = $("converge-list");
+      list.replaceChildren();
+      const reports = req.convergeReports || [];
+      const notConverged = reports.filter((r) => r.verdict !== "Converged").length;
+      const latest = reports[reports.length - 1];
+      $("converge-progress").textContent = reports.length
+        ? `第 ${reports.length} 轮 · 未收敛 ${notConverged} 次 · 自动循环上限 ${CONVERGE_LOOP_LIMIT} 轮`
+        : "";
+      // Past the limit the server refuses to continue, until the user says so.
+      const capped = notConverged >= CONVERGE_LOOP_LIMIT && Boolean(latest) && latest.verdict !== "Converged";
+      $("converge-continue").hidden = !capped;
+      $("converge-confirm").hidden = !(latest && latest.verdict === "Converged" && req.stage === "converge");
+      if (!reports.length) {
+        list.append(el("div", "empty", "审查通过后，Agent 会对照 Spec、Plan 和任务清单检查代码库，并在这里提交收敛报告。"));
+        return;
+      }
+      for (const report of reports) {
+        const card = el("article", "report");
+        card.dataset.convergeReport = report.id;
+        const head = el("div", "report-head");
+        const verdict = el("span", "verdict", report.verdict === "Converged" ? "Converged · 已收敛" : "Not converged · 未收敛");
+        verdict.dataset.verdict = report.verdict;
+        head.append(el("strong", "", `收敛报告 ${report.id}`), verdict);
+        card.append(head);
+        if (report.summary) card.append(mdNode("report-summary", report.summary));
+        if (!report.gaps.length) card.append(el("p", "empty", "没有发现缺口。"));
+        for (const gap of report.gaps) {
+          const row = el("div", "gap");
+          row.append(el("strong", "", gap.title));
+          if (gap.detail) row.append(mdNode("finding-detail", gap.detail));
+          if (gap.taskIds?.length) row.append(el("span", "req-stage", `已追加为任务：${gap.taskIds.join("、")}`));
+          card.append(row);
+        }
+        list.append(card);
+      }
+      if (capped) list.append(el("p", "capped", `已连续 ${notConverged} 轮未收敛，Agent 已暂停，等你决定是否继续。`));
+    }
+
+    async function sendConverge(kind) {
+      const req = currentReq();
+      if (!req) return showToast("请先选择一条需求");
+      const text = $("converge-reply").value.trim();
+      if (kind === "converge.continue") {
+        const rounds = (req.convergeReports || []).filter((r) => r.verdict !== "Converged").length;
+        if (!(await post({ kind, id: req.id, stage: "converge", rounds, text }))) return;
+        noteUserMessage(req, "converge", "converge.continue", text || "要求继续收敛循环");
+        showToast("已要求继续循环");
+      } else {
+        if (kind === "stage.send" && !text) return showToast("请先填写要发给 Agent 的内容");
+        const message = text || (kind === "stage.approve" ? "确认完成：收敛报告已通过" : "");
+        if (!(await post({ kind, id: req.id, stage: "converge", text: message }))) return;
+        noteUserMessage(req, "converge", kind === "stage.approve" ? "approve" : "feedback", message);
+        showToast(kind === "stage.approve" ? "已确认完成" : "已发送给 Agent");
+      }
+      $("converge-reply").value = "";
+      render();
+    }
+
+    // ---- Right pane ----
 
     function renderRight() {
       const agent = state.data.agent || { status: "idle", message: "" };
@@ -675,31 +1224,32 @@
       const req = currentReq();
       const items = req?.thread || [];
       if (items.length === 0) {
-        const empty = document.createElement("div");
-        empty.className = "empty";
-        empty.textContent = "还没有对话记录。";
-        thread.append(empty);
+        thread.append(el("div", "empty", "还没有对话记录。"));
         return;
       }
+      const stageLabel = {
+        grill: "访谈", prd: "PRD", requirement: "PRD", design: "设计", spec: "Spec", plan: "Plan",
+        tasks: "Task", implement: "Implement", review: "Review", converge: "Converge",
+      };
+      const actionLabel = {
+        approve: "已批准", "stage.approve": "已批准", finish: "已结束访谈", "grill.finish": "已结束访谈",
+        feedback: "反馈", "stage.send": "反馈", "grill.send": "本轮回答", "req.create": "新建", "req.rename": "重命名",
+        veto: "否决不适用", "task.veto": "否决不适用", "review.decide": "审查决定",
+        "converge.continue": "要求继续循环", "checklist.answer": "确认清单项",
+      };
       for (const item of items) {
-        const card = document.createElement("div");
-        card.className = `msg ${item.who || "agent"}`;
-        const head = document.createElement("div");
-        head.className = "msg-head";
-        const stageLabel = { grill: "访谈", requirement: "需求", design: "设计", plan: "计划", tasks: "任务" }[item.stage] || item.stage || "";
-        const actionLabel = {
-          approve: "已批准", "stage.approve": "已批准", finish: "已结束访谈", "grill.finish": "已结束访谈",
-          feedback: "反馈", "stage.send": "反馈", "grill.send": "本轮回答", "req.create": "新建", "req.rename": "重命名",
-          veto: "否决不适用", "task.veto": "否决不适用",
-        }[item.action] || item.action || "";
-        head.textContent = `${item.who === "user" ? "你" : "Agent"} · ${stageLabel}${actionLabel ? ` · ${actionLabel}` : ""}`;
-        const text = document.createElement("div");
-        text.className = "msg-text";
+        const card = el("div", `msg ${item.who || "agent"}`);
+        const head = el("div", "msg-head");
+        const action = actionLabel[item.action] || item.action || "";
+        head.textContent = `${item.who === "user" ? "你" : "Agent"} · ${stageLabel[item.stage] || item.stage || ""}${action ? ` · ${action}` : ""}`;
+        const text = el("div", "msg-text");
         text.innerHTML = renderInlineMd(item.text);
         card.append(head, text);
         thread.append(card);
       }
     }
+
+    // ---- Wiring ----
 
     $("toggle-theme").addEventListener("click", () => {
       const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
@@ -716,11 +1266,16 @@
       const title = prompt("输入新需求标题");
       if (!title || !title.trim()) return;
       const id = `req-${Date.now().toString(36)}`;
-      const created = { id, title: title.trim(), stage: "requirement", requirement: "", design: "", plan: "", tasks: [], thread: [] };
+      const created = {
+        id, title: title.trim(), stage: "grill", questions: [], prd: "", design: "", spec: "", plan: "",
+        checklist: [], tasks: [], reviews: [], convergeReports: [], thread: [],
+      };
       state.data.requirements.push(created);
       state.selectedId = id;
-      state.activeTab = "requirement";
+      state.knownStage = "grill";
+      state.activeTab = "grill";
       state.dirtyDoc = false;
+      state.dirtyTasks = false;
       render();
       await postEvent({ kind: "req.create", id, title: created.title });
       showToast("已新建需求并通知 Agent");
@@ -747,81 +1302,41 @@
       renderTasks();
     });
 
-    // Same wording as eventText() in server.mjs, which later replaces this local message.
-    function grillSummary(eventKind, text, answers) {
-      if (text) return text;
-      const parts = answers.map((a) => `${a.id.toUpperCase()} ${[a.option, a.text].filter(Boolean).join("：")}`);
-      if (eventKind === "grill.finish") return parts.length ? `结束访谈，回答 ${parts.join("；")}` : "结束访谈";
-      return parts.length ? `已作答 ${parts.join("；")}` : "";
-    }
-
-    async function sendGrill(eventKind) {
-      const req = currentReq();
-      if (!req) return showToast("请先选择一条需求");
-      const text = $("grill-note").value.trim();
-      // Each answer goes out complete, so the agent can store it as-is.
-      const byId = new Map((req.questions || []).map((q) => [q.id, q]));
-      const answers = Object.keys(state.stagedAnswers)
-        .map((qid) => ({ id: qid, ...answerView(byId.get(qid) || { id: qid, status: "open" }).merged }))
-        .filter((a) => a.option || String(a.text || "").trim());
-      if (eventKind === "grill.send" && answers.length === 0 && !text) {
-        return showToast("请先点选选项或填写补充，再发送本轮回答");
-      }
-      await postEvent({ kind: eventKind, id: req.id, stage: "grill", answers, text });
-      req.thread = [...(req.thread || []), { who: "user", stage: "grill", action: eventKind, text: grillSummary(eventKind, text, answers) }];
-      for (const a of answers) state.sentAnswers[a.id] = { ...(a.option ? { option: a.option } : {}), ...(a.text ? { text: a.text } : {}) };
-      state.stagedAnswers = {};
-      $("grill-note").value = "";
-      render();
-      showToast(eventKind === "grill.finish" ? "已结束访谈，Agent 正在生成需求" : "访谈回答已发送给 Agent");
-    }
-
-    async function sendDoc(kind) {
-      const req = currentReq();
-      if (!req) return showToast("请先选择一条需求");
-      const text = $("doc-reply").value.trim();
-      const content = $("doc-editor").value;
-      await postEvent({ kind, id: req.id, stage: state.activeTab, text, content });
-      req.thread = [...(req.thread || []), { who: "user", stage: state.activeTab, action: kind === "stage.approve" ? "approve" : "feedback", text: text || "已提交文档修改" }];
-      req[state.activeTab] = content;
-      $("doc-reply").value = "";
-      state.dirtyDoc = false;
-      render();
-      showToast(kind === "stage.approve" ? "已批准并通知 Agent 进入下一阶段" : "修改意见已发送给 Agent");
-    }
-
-    async function sendTasks(kind) {
-      const req = currentReq();
-      if (!req) return showToast("请先选择一条需求");
-      const text = $("tasks-reply").value.trim();
-      await postEvent({ kind, id: req.id, stage: "tasks", text, tasks: state.localTasks });
-      req.thread = [...(req.thread || []), { who: "user", stage: "tasks", action: kind === "stage.approve" ? "approve" : "feedback", text: text || "已同步任务调整" }];
-      req.tasks = structuredClone(state.localTasks);
-      $("tasks-reply").value = "";
-      state.dirtyTasks = false;
-      render();
-      showToast(kind === "stage.approve" ? "已确认验收完成" : "任务调整已同步给 Agent");
-    }
-
     $("grill-send").addEventListener("click", () => sendGrill("grill.send"));
     $("grill-finish").addEventListener("click", () => sendGrill("grill.finish"));
     $("doc-send").addEventListener("click", () => sendDoc("stage.send"));
     $("doc-approve").addEventListener("click", () => sendDoc("stage.approve"));
     $("tasks-send").addEventListener("click", () => sendTasks("stage.send"));
     $("tasks-approve").addEventListener("click", () => sendTasks("stage.approve"));
+    $("implement-send").addEventListener("click", sendImplement);
+    $("review-rework").addEventListener("click", () => decideReview("rework"));
+    $("review-pass").addEventListener("click", () => decideReview("pass"));
+    $("converge-send").addEventListener("click", () => sendConverge("stage.send"));
+    $("converge-continue").addEventListener("click", () => sendConverge("converge.continue"));
+    $("converge-confirm").addEventListener("click", () => sendConverge("stage.approve"));
 
     async function syncState() {
       try {
         const res = await fetch("/api/state", { cache: "no-store" });
         if (!res.ok) return;
         const { state: remote } = await res.json();
+        // A checklist tick is being saved right now; applying this poll would undo it for a moment.
+        if (state.toggleInFlight > 0) return;
         const serialized = JSON.stringify(remote);
         if (serialized === state.lastStateJson) return;
         state.lastStateJson = serialized;
+        const before = state.data.requirements.find((r) => r.id === state.selectedId)?.stage || state.knownStage;
         state.data = remote;
         if (!state.selectedId || !remote.requirements.some((r) => r.id === state.selectedId)) {
           state.selectedId = remote.activeId || remote.requirements[0]?.id || null;
         }
+        const req = currentReq();
+        // Follow the pipeline: when the agent moves this requirement to a new stage, open that
+        // tab, unless the user is in the middle of editing something.
+        if (req && req.stage !== before && STAGES.includes(req.stage) && !state.dirtyDoc && !state.dirtyTasks && !isTypingIn(document.body)) {
+          state.activeTab = req.stage;
+        }
+        state.knownStage = req?.stage || "";
         render();
       } catch { /* retry next tick */ }
     }

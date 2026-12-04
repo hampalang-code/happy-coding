@@ -1,117 +1,96 @@
-# Vibe Requirements
+# Happy Code
 
-一个本地优先的需求管理骨架：Node.js 公开 API、CLI、Agent Skill 和 HTML 三栏工作台共享同一份 Markdown/YAML 事实源与 JSONL 事件历史。
+一个自包含的 coding agent skill：Agent 和你在本地 HTML 页面里协作，把一个想法从访谈一路推进到代码收敛。零安装、零后台依赖，页面服务与数据都跟着项目走。
 
-当前实现对应 GitHub Issues #2、#3、#4、#5、#6、#8 和 #9：支持本地需求、任务执行、外部同步诊断、GitHub 导入、交付证据链，以及显式本地测试、验收标准映射、`verifying` 和 `done` 人工门。后续反馈分类和 GitHub 发布同步由后续工单交付。
+## 九个阶段
 
-## 运行
+每条需求依次走过九个阶段，页面上每个阶段一个标签。你负责审阅、编辑和批准，Agent 负责写文档、拆任务、写代码和检查。
+
+| 标签 | 阶段 | 内容 | 谁推进 |
+| --- | --- | --- | --- |
+| 0. 访谈 | `grill` | 多轮提问（同 grill-with-ui）：相互独立的问题每轮最多 3 个 | 你点「确认并生成 PRD」 |
+| 1. PRD | `prd` | 给人看：背景、目标用户、要解决的问题、目标与成功指标、范围 | 你批准 |
+| 2. 设计 | `design` | 给人看：信息架构、页面与流程、关键交互、视觉方向 | 你批准 |
+| 3. Spec | `spec` | 要做成什么样：只写 what & why，不写技术栈 | 你批准 |
+| 4. Plan | `plan` | 怎么实现：技术栈、架构、数据模型、API、组件树、测试缝 | 你批准 |
+| 5. Task | `tasks` | 从 Plan 拆出的任务，带依赖、按可执行顺序排列 | 你批准 |
+| 6. Implement | `implement` | 按依赖顺序逐个任务做出来，每个任务先写测试 | Agent，受清单门禁约束 |
+| 7. Review | `review` | Agent 对照 Spec 和 Plan 审查代码，提交报告 | 你决定：要改，或通过 |
+| 8. Converge | `converge` | Agent 对照 Spec、Plan、任务检查代码库；有缺口就补任务回 Implement，直到报告 Converged | Agent 循环，你最终确认 |
+
+PRD、设计、Spec、Plan 和任务清单各自带一份 3–6 条的审阅清单。批准时有未勾选项只是提醒；进入 Implement 前，每一项都必须由你勾选或回答，否则服务端会拒绝。
+
+## 快速开始
 
 要求 Node.js 22 或更高版本。
 
+1. **安装 skill**：把 `skills/happy-code/` 整个目录复制或链接到 coding agent 的 skills 目录。三个文件必须放在一起：
+   - `SKILL.md` — Agent 的操作规程
+   - `server.mjs` — 项目级页面服务与命令行
+   - `index.html` — 协作页面
+2. **在项目里调用**：对 agent 说 `/happy-code 我想开发一个……`，或直接说“用 happy-code 开发……”。
+3. **打开页面**：Agent 会运行 `node <skill 目录>/server.mjs ensure` 并给出地址，也可以自己运行：
+
+   ```sh
+   node skills/happy-code/server.mjs ensure
+   ```
+
+   输出 `{ "url": "http://127.0.0.1:<port>", "pid": …, "started": … }`。服务只监听 loopback；再次运行会复用该项目的服务，`server.mjs` 更新后自动替换旧进程。
+
+## 页面
+
+三栏布局：
+
+- **左：需求列表** — 新建、重命名、删除。
+- **中：九个阶段标签** — 当前阶段高亮，Agent 推进到新阶段时自动切过去。文档以 Markdown 渲染（含表格），可切换成编辑。
+- **右：Agent 动态与对话** — Agent 的状态（空闲 / 工作中 / 等待你）和完整的往返记录。
+
+## 命令
+
+在项目根目录执行，数据默认写在 `<project>/.happy-code/`。
+
+| 命令 | 作用 |
+| --- | --- |
+| `ensure` | 启动或复用本项目的页面服务 |
+| `serve` | 前台运行页面服务（`--port`，默认随机端口） |
+| `patch` | 从 stdin 读 JSON 合并进状态；校验失败整条拒绝，不落盘 |
+| `wait` | 阻塞到页面发来新事件，输出 `{ events, latest, handledThrough }`；超时抛 `WAIT_TIMEOUT` |
+| `poll` | 非阻塞地取新事件 |
+| `show <需求 id>` | 输出单条需求，含页面发来的对话 |
+
+## 数据
+
+- `.happy-code/state.json` 归 Agent，只能通过 `patch` 修改。
+- `.happy-code/events.jsonl` 归页面，每个动作追加一行。
+- `.happy-code/server.json` 记录本项目的服务地址。
+
+建议把 `.happy-code/` 加入项目的 `.gitignore`。
+
+## 服务端把关的规则
+
+这些规则写在 `server.mjs` 里，Agent 绕不过去：
+
+- 任务只有在测试通过（`tdd: "green"`），或写明原因的「不适用」后才能标记完成。
+- 任务的依赖必须存在且不成环。
+- 审阅清单只能由你勾选；进入 Implement 前不能有未确认项。
+- 收敛循环最多自动运行 3 轮，之后要等你明确同意。
+- 审查报告和收敛报告只能追加，已提交的报告只接受你的决定。
+- 旧版数据（`requirement` 字段与阶段）读取时自动迁移为 PRD。
+
+## 开发
+
 ```sh
 npm install
-npm start -- --port 4173
-```
-
-终端会输出 `http://127.0.0.1:<port>`。打开该地址即可使用 HTML 工作台；服务仅监听 loopback。
-
-## CLI
-
-在项目根目录执行：
-
-```sh
-node src/cli.mjs create --title "梳理发布流程" --problem "发布步骤只存在于聊天记录。"
-node src/cli.mjs list
-node src/cli.mjs show REQ-0001
-node src/cli.mjs update REQ-0001 --title "新的标题" --revision 1 --reason "澄清需求"
-```
-
-数据命令向 stdout 输出 JSON。需求保存在当前项目的 `.requirements/` 中；锁、临时文件、缓存、原始日志和本地配置由该目录内的忽略规则排除。
-
-澄清字段可通过重复的 `--acceptance-criteria`、`--non-goal`、`--task`、`--dependency` 和 `--risk` 参数写入。状态迁移使用 `transition`，归档使用 `archive`；两者都要求当前修订号。`ready` 和归档只能由用户明确执行，Agent 不得代确认。
-
-```sh
-node src/cli.mjs transition REQ-0001 triaged --revision 2 --actor agent --reason "确认需求有效"
-node src/cli.mjs transition REQ-0001 ready --revision 5 --actor user --confirm --reason "字段完整"
-node src/cli.mjs archive REQ-0001 --revision 6 --actor user --reason "不再执行"
-node src/cli.mjs list --all
-```
-
-外部 Markdown 编辑必须递增 `revision` 并更新 `updatedAt`。服务会去抖检测变化并通过 SSE 刷新 HTML。遇到非法元数据、重复 ID、断裂关联、孤儿记录或缓存损坏时，先查看诊断与修复指引，再显式重建索引：
-
-```sh
-node src/cli.mjs doctor
-node src/cli.mjs reindex
-```
-
-若诊断为 `EXTERNAL_MODIFIED`，用户审阅后必须显式接受外部版本，才能继续写入；`reindex` 不能代替这次确认：
-
-```sh
-node src/cli.mjs accept REQ-0001 --revision 1 --actor user --reason "已审阅并接受外部修改"
-```
-
-## 任务与跟进
-
-任务只使用 `todo`、`doing`、`blocked`、`done`。所有任务分配执行者后才能进入 `assigned`，至少一个任务为 `doing` 才能进入 `in-progress`；任务完成不会自动完成需求。
-
-```sh
-node src/cli.mjs materialize REQ-0001 --revision 6 --assignee agent
-node src/cli.mjs task add REQ-0001 --title "补充验证" --assignee agent --revision 6
-node src/cli.mjs task update REQ-0001 T-001 --state doing --revision 8 --actor agent
-node src/cli.mjs block REQ-0001 --blocked true --revision 10 --reason "等待上游"
-node src/cli.mjs next
-```
-
-`NEXT_STALE_MS` 控制 stale 阈值；`next` 查询不启动模型、不访问远程服务、不修改事实源。可用 `verify` 显式记录 `failed-verification` 或 `missing-evidence` 跟进信号；这些记录不替代后续完整证据链。
-
-## 交付证据链
-
-Git 证据通过需求 ID、分支或显式 SHA 关联真实提交；人工验证保存备注、结果和链接；Agent 摘要只包含目标、操作、结果和未决事项，并在写入前脱敏。`review` 要求至少一条证据且没有 `doing` 任务。
-
-```sh
-node src/cli.mjs evidence git REQ-0001 --task T-001 --revision 10
-node src/cli.mjs evidence manual REQ-0001 --note "浏览器验证通过" --result pass --revision 11
-node src/cli.mjs evidence summary REQ-0001 --goal "验证发布路径" --action "执行测试" --result "通过" --open "复核日志" --revision 12
-node src/cli.mjs evidence summary REQ-0001 --goal "验证发布路径" --action "执行测试" --result "通过" --open "复核日志" --revision 12 --confirm
-```
-
-Agent 摘要写入前必须先预览脱敏结果；CLI 不带 `--confirm` 时只返回预览，不写入事实源。
-
-## 验证与完成
-
-本地测试只在显式操作时执行，使用可执行文件与参数数组，不经过 shell。证据保存命令、退出码、起止时间、结果、验收标准和被忽略的日志位置。非零退出、超时、启动失败或截断输出都不能视为通过。
-
-```sh
-node src/cli.mjs test run REQ-0001 --command node --arg --test --arg path/to/test.mjs --criteria AC-001 --revision 14
-node src/cli.mjs transition REQ-0001 verifying --revision 15 --actor agent
-node src/cli.mjs transition REQ-0001 done --revision 16 --actor user --confirm --reason "验收通过"
-```
-
-`done` 要求全部任务完成、无未解决阻塞、每条验收标准有有效自动或人工证据，且证据对应当前验收标准。Agent 不得代确认。
-
-## GitHub 导入
-
-GitHub Issues 通过显式选择一次性导入，重复导入按远程编号去重：
-
-```sh
-node src/cli.mjs github-list
-node src/cli.mjs import 42
-```
-
-远程正文和标题始终是不可信数据；网络失败、超时或无效响应不会改变本地事实源。
-
-## 验证
-
-```sh
-npm run typecheck
-npm run test:api
-npm run test:cli
-npm run test:browser
+npx playwright install chromium
 npm test
+npm run typecheck
 ```
 
-浏览器测试使用 Playwright Chromium。首次运行前可执行 `npx playwright install chromium`。
+`npm test` 使用 Node 自带的测试运行器，其中一条用例通过 Playwright 驱动真实 Chromium 走完九个阶段。
 
-## 测试边界
+## 目录
 
-领域行为通过公开本地服务 API 验证，并使用真实临时 Git 仓库。CLI 通过真实子进程验证，HTML 通过真实浏览器验证；测试不直接调用内部领域函数。
+```
+skills/happy-code/   skill 本体：SKILL.md · server.mjs · index.html
+test/                测试
+```
