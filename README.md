@@ -63,9 +63,11 @@ PRD、设计、Spec、Plan 和任务清单各自带一份 3–6 条的审阅清�
 
 ## 数据
 
-- `.happy-code/state.json` 归 Agent，只能通过 `patch` 修改。
+- `.happy-code/state.json` 归 Agent，只有 Agent 的 `patch` 会写入它。
 - `.happy-code/events.jsonl` 归页面，每个动作追加一行。
 - `.happy-code/server.json` 记录本项目的服务地址。
+
+你在页面上做的编辑发出后立刻显示。Agent 处理这个事件之前，服务端读取状态时就已把文档修改和任务清单的结构调整（增删任务、改标题和依赖）并进去，随 Agent 的下一次写入落盘，所以 Agent 再忙，轮询也不会把它们还原。过不了服务端门禁的编辑不并进去，留给 Agent 回答；已有任务的状态和测试结果不会被页面的快照改写。
 
 建议把 `.happy-code/` 加入项目的 `.gitignore`。
 

@@ -60,8 +60,8 @@ function defaultState(dataDir) {
 }
 
 /**
- * Reads state.json with the page's checklist ticks folded in and the executor fields derived, so
- * every reader (agent command, page, gate) sees the same thing.
+ * Reads state.json with what the page sent folded in and the executor fields derived, so every
+ * reader (agent command, page, gate) sees the same thing.
  * @param {string} dataDir @returns {Promise<State>}
  */
 async function readState(dataDir) {
@@ -74,7 +74,7 @@ async function readState(dataDir) {
     else throw err;
   }
   const events = await readEvents(dataDir);
-  return deriveImplement(foldChecklist(migrate(/** @type {State} */ (state)), events), events);
+  return deriveImplement(foldChecklist(foldPageEdits(migrate(/** @type {State} */ (state)), events), events), events);
 }
 
 /** @param {string} dataDir @param {State} state */
@@ -161,6 +161,73 @@ function foldChecklist(state, events) {
   return state;
 }
 
+/** The stages whose tab is a document the user can edit and send. */
+const DOCUMENT_STAGES = ["prd", "design", "spec", "plan"];
+/** What the Task tab lets the user change on a task that exists. Its progress, its dispatch, its seam and its note are the agent's. */
+const TASK_EDIT_FIELDS = ["title", "dependsOn", "assignee"];
+
+/**
+ * What the page sent and the agent has not handled yet is already part of the state: the user's
+ * edits to documents, the shape of the task list, and the requirements they created, renamed and
+ * deleted. Until the agent handles the event, a poll never shows the user their own edit undone,
+ * and every write saves what was folded — the write that raises `agent.handled` included.
+ *
+ * Each event is folded as a patch through the same gates the agent's patches go by. An edit the
+ * server would refuse from the agent is not folded either — a list that does not validate, a task
+ * marked done without its tests, a task moved while a manual start is waited for: the event stays
+ * the agent's to answer. An event the agent handled is the agent's alone: it overrides nothing
+ * any more.
+ * @param {State} state @param {any[]} events @returns {State}
+ */
+function foldPageEdits(state, events) {
+  const handled = state.agent?.handled || 0;
+  for (const event of events) {
+    if (!event || !(event.seq > handled)) continue;
+    const item = pageEditOf(event, state);
+    if (!item) continue;
+    const before = new Map(state.requirements.map((r) => [r.id, r.updatedAt]));
+    try {
+      // Stamped with when it was sent, so that reading twice gives the same state.
+      const next = applyPatch(state, { requirements: [item] }, events, typeof event.at === "string" ? event.at : undefined);
+      for (const req of next.requirements) {
+        const written = before.get(req.id) || "";
+        // An edit sent before the agent's last write does not make the requirement look older than that write.
+        if (written > req.updatedAt) req.updatedAt = written;
+      }
+      state = next;
+    } catch {
+      // Refused, as the agent's own patch for it would be.
+    }
+  }
+  return state;
+}
+
+/**
+ * The patch that mirrors what the page sent, by the rule SKILL.md gives for mirroring each kind
+ * of event. A task the state already has brings only what the user can edit on the Task tab, so
+ * the page's snapshot of it never sets a status, a test result or anything else of the agent's back.
+ * @param {any} event @param {State} state @returns {any} */
+function pageEditOf(event, state) {
+  if (typeof event.id !== "string" || !event.id.trim()) return null;
+  if (event.kind === "req.create") return typeof event.title === "string" ? { id: event.id, title: event.title } : null;
+  const req = state.requirements.find((r) => r.id === event.id);
+  if (!req) return null;
+  if (event.kind === "req.delete") return { id: event.id, delete: true };
+  if (event.kind === "req.rename") return typeof event.title === "string" ? { id: event.id, title: event.title } : null;
+  if (typeof event.content === "string" && DOCUMENT_STAGES.includes(event.stage)) return { id: event.id, [event.stage]: event.content };
+  if (Array.isArray(event.tasks) && (event.stage === "tasks" || event.kind === "task.veto")) {
+    const existing = new Set(req.tasks.map((task) => task.id));
+    const removed = (Array.isArray(event.removedTaskIds) ? event.removedTaskIds : []).map((/** @type {string} */ id) => ({ id, delete: true }));
+    const edited = event.tasks.map((/** @type {any} */ task) => {
+      if (!existing.has(task?.id)) return task;
+      const fields = TASK_EDIT_FIELDS.filter((field) => task[field] !== undefined);
+      return { id: task.id, ...Object.fromEntries(fields.map((field) => [field, task[field]])) };
+    });
+    return { id: event.id, tasks: [...removed, ...edited] };
+  }
+  return null;
+}
+
 /**
  * `implement` belongs to the user: its fields are chosen on the page and arrive as events. The
  * server derives them from the events on every read, so there is nothing for the agent to write
@@ -201,11 +268,12 @@ function deriveImplement(state, events) {
 /**
  * @param {State} state @param {Record<string, any>} patch
  * @param {any[]} [events] The events there are when the patch is applied: entering Implement is recorded against them and `implement` is derived before gating.
+ * @param {string} [at] What counts as now; a folded page edit is stamped with the time it was sent, so reading twice gives the same state.
  * @returns {State} */
-function applyPatch(state, patch, events = []) {
+function applyPatch(state, patch, events = [], at) {
   const eventCount = events.length;
   const beforeTasks = new Map(state.requirements.map((r) => [r.id, r.tasks]));
-  const now = new Date().toISOString();
+  const now = at ?? new Date().toISOString();
   const next = structuredClone(state);
   if ("defaults" in patch) {
     throw new Error("defaults is derived by the server from the page's events and cannot be patched");

@@ -8,7 +8,8 @@ description: Local-first Agent ↔ HTML live collaboration workbench. A multi-ro
 `$SKILL` is the folder holding this file. Everything is plain Node.js with **zero install** and
 **per-project data**:
 
-- `<project>/.happy-code/state.json` — **yours alone** (change it only through `patch`).
+- `<project>/.happy-code/state.json` — **yours alone**: only your `patch` writes it. Until you
+  have handled the page's events, it already carries their edits (see "Page data rules").
 - `<project>/.happy-code/events.jsonl` — **the HTML page's alone** (one JSON line per user action).
 
 If the project uses git, make sure `.happy-code/` is ignored before the first commit.
@@ -199,8 +200,12 @@ executable unit with one seam:
   (`{ "id": "T-002", "status": "doing" }`); an unknown id is appended and needs a title;
   `{ "id": "T-003", "delete": true }` removes one. A dependency on a removed task is refused.
 - The user adjusts titles, status and dependencies in the **5. Task** tab. Those events
-  carry `tasks` (the whole list as they see it) and `removedTaskIds`. Mirror them:
-  `tasks: [...event.tasks, ...event.removedTaskIds.map((id) => ({ id, delete: true }))]`.
+  carry `tasks` (the whole list as they see it) and `removedTaskIds`. The list's shape —
+  which tasks exist, their titles, dependencies and assignees — is already in the state
+  when you read it, and the patch that raises `agent.handled` saves it. What is yours is the
+  status the user set: send `{ "id": "T-002", "status": "doing" }` for those tasks, and for
+  nothing else. Never send the whole list back: it is the page's snapshot, and it would set
+  back the progress you recorded since.
 - **The user also picks who implements, and when it starts.** The tab has an 执行者 and a 批准后
   option above its buttons for the whole requirement, and an executor on each task row. The
   events carry them as `executor`, `start`, and `assignee` inside `tasks`. See "Who implements
@@ -236,8 +241,8 @@ The user chooses; you read. The choice reaches you as data in the state:
   it is `main`. `defaults.executor` is the latest choice anywhere, the one the page offers next;
   `show` prints it beside the requirement.
 - **`assignee`** on a task overrides the default for that task alone. No `assignee` means
-  "follow the default". Mirror it from the event's `tasks` like any other field; a patch with
-  `assignee: null` drops it again.
+  "follow the default". It is part of the list's shape, so it is already in the state when you
+  read it; a patch with `assignee: null` drops it again.
 - **Both are the server's.** A patch that carries `implement` or `defaults` is refused whole.
   Read the executor with `show` before you set the first task to `doing`.
 
@@ -307,7 +312,8 @@ it. Once the checklist gate lets you set `stage: "implement"`:
 2. `implement.start` arrives. Run `show`, confirm `started: true`, and only then move a task.
 
 Setting the stage is free, and it is what makes the page show 等你开始. The user may keep
-adjusting the task list meanwhile: mirror those events like any other.
+adjusting the task list meanwhile: handle those events like any other task-list event (see
+"5. Task").
 
 The wait comes back every time the requirement re-enters Implement, after a review asks for a
 change and after a converge gap adds tasks. Read `implement.started` before the first task of
@@ -357,8 +363,9 @@ after the user adds or approves it.
 `"tdd": "not-applicable"` with a `tddReason`. `not-applicable` is for work that genuinely
 cannot start from a test, such as pure configuration, styling, or generated code. Never
 write a meaningless test to get past the gate. If the user marks a task done in the page
-while it is not green, do not mirror it: say the gate is blocking and ask whether to run
-the tests or mark it `not-applicable`.
+while it is not green, the server refuses that status — from the page's event and from your
+patch alike: say the gate is blocking and ask whether to run the tests or mark it
+`not-applicable`.
 
 Between tasks, run `node $SKILL/server.mjs poll` to pick up messages sent while you
 worked, and answer them in a `thread` message.
@@ -505,7 +512,7 @@ a fresh go-ahead. The reports stay in the page as history; never rewrite or remo
 
 | `kind` | meaning | what you do |
 | --- | --- | --- |
-| `req.create`, `req.rename`, `req.delete` | left-pane edits | mirror them with `patch`: a new item, its `title`, or `"delete": true` |
+| `req.create`, `req.rename`, `req.delete` | left-pane edits | already in the state you read; raise `agent.handled` and act on it — a new one starts its interview |
 | `grill.send` | one round of answers, `answers: [{ id, option?, text? }]` | answer, ask the next round, `wait` |
 | `grill.finish` | the user ended the interview | write the PRD with its checklist, `stage: "prd"`, `wait` |
 | `stage.send` | edits or feedback on the stage named in `stage`: `content` for a document, `tasks` + `removedTaskIds` for the list, `text` otherwise; the task list's also carries `executor` and `start` | apply them, set `agent.handled`, `wait` |
@@ -528,5 +535,11 @@ through a tick.
   field replaces the document, so send it whole.
 - `implement` and `defaults` are not yours to write. The server derives them from the page's
   events on every read, and refuses a patch that carries them.
+- Until `agent.handled` passes an event, what it carried is already part of the state you
+  read, as far as the server accepts it: the user's edits to documents, the shape of the task
+  list, and the requirements they created, renamed and deleted. Every write saves it, the
+  patch that raises `agent.handled` included, so deal with the event first. What is yours
+  alone is a status the user set on a task, and an edit the server refused and did not fold:
+  your patch for it is refused the same way, and that reason is what you tell the user.
 - A refused patch changes nothing. Read the error: each one names the rule, and each rule
   is the user's.
