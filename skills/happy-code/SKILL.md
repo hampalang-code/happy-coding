@@ -197,9 +197,10 @@ executable unit with one seam:
 - The user adjusts titles, status and dependencies in the **5. Task** tab. Those events
   carry `tasks` (the whole list as they see it) and `removedTaskIds`. Mirror them:
   `tasks: [...event.tasks, ...event.removedTaskIds.map((id) => ({ id, delete: true }))]`.
-- **The user also picks who implements.** The tab has an 执行者 option above its buttons for
-  the whole requirement, and one on each task row for that task alone. The events carry the
-  first as `executor` and the second as `assignee` inside `tasks`. See "Who implements".
+- **The user also picks who implements, and when it starts.** The tab has an 执行者 and a 批准后
+  option above its buttons for the whole requirement, and an executor on each task row. The
+  events carry them as `executor`, `start`, and `assignee` inside `tasks`. See "Who implements
+  a task" and "A manual start waits for the user".
 - Set `stage: "tasks"` with the list and its checklist, `agent.status: "waiting"`, and
   `wait` for **批准任务清单并进入 Implement**.
 
@@ -214,7 +215,8 @@ ticked nor answered is an open question:
    `checklist.answer` with `itemId` and `text`.
 3. Record their words: `{ "id": "c-spec-2", "resolved": "<their answer>" }`. Set
    `agent.handled`. If their answer changes the Spec, Plan or tasks, change them first.
-4. When nothing is open, set `stage: "implement"` and start.
+4. When nothing is open, set `stage: "implement"`. Then, before the first task, see "A manual
+   start waits for the user".
 
 Never tick on the user's behalf, and never write `resolved` with your own assumption.
 
@@ -224,10 +226,10 @@ The user chooses; you read. The choice reaches you as data in the state:
 
 - **`implement.executor`** on a requirement is its default executor, `main` or `subagent`.
   The server derives it from that requirement's latest approval or sync of the task list
-  (`stage.approve` or `stage.send` with `stage: "tasks"`) that carries an `executor`. A
-  requirement with no choice of its own follows the latest choice made before it was created,
-  so a new one starts on what the user picked last; with no choice before it at all it is
-  `main`. `defaults.executor` is the latest choice anywhere, the one the page offers next;
+  (`stage.approve` or `stage.send` with `stage: "tasks"`), or `implement.start`, that carries
+  an `executor`. A requirement with no choice of its own follows the latest choice made before it
+  was created, so a new one starts on what the user picked last; with no choice before it at all
+  it is `main`. `defaults.executor` is the latest choice anywhere, the one the page offers next;
   `show` prints it beside the requirement.
 - **`assignee`** on a task overrides the default for that task alone. No `assignee` means
   "follow the default". Mirror it from the event's `tasks` like any other field; a patch with
@@ -240,6 +242,29 @@ whose executor is `subagent` has nobody to dispatch to. Do it yourself, exactly 
 task, and never switch silently: before the first such task, post a `thread` message naming
 the tasks the user assigned to a subagent and saying that you are doing them yourself
 because dispatching is not available here.
+
+## A manual start waits for the user
+
+`implement.start` on a requirement is `auto` or `manual`, from its latest approval or sync of
+the task list that carries a `start`; `auto` when there is none. `implement.started` is derived
+too: always with `auto`; with `manual` only once an `implement.start` event came after the
+requirement last entered Implement. The server notices every entry, so a re-entry asks for a
+fresh start.
+
+**With `start: "manual"` and `started: false`, no task may leave `todo`.** A patch that moves
+one is refused with a message saying the requirement is waiting for the user. Never work around
+it. Once the checklist gate lets you set `stage: "implement"`:
+
+1. Set `agent.status: "waiting"` and an `agent.message` that says you are waiting for
+   **开始实现**; post the same as a `thread` message; `wait`.
+2. `implement.start` arrives. Run `show`, confirm `started: true`, and only then move a task.
+
+Setting the stage is free, and it is what makes the page show 等你开始. The user may keep
+adjusting the task list meanwhile: mirror those events like any other.
+
+The wait comes back every time the requirement re-enters Implement, after a review asks for a
+change and after a converge gap adds tasks. Read `implement.started` before the first task of
+every round, not only of the first.
 
 ## 6. Implement: every task is developed test-first
 
@@ -329,7 +354,8 @@ each, and the user sends `review.decide`:
 
 - **`action: "rework"`** with the `findingIds` they accepted. Record the decision and
   append one task per accepted finding, then go back to Implement and run those tasks
-  through the same test-first loop, the whole suite, and a new Review:
+  through the same test-first loop (after the start wait, see "A manual start waits for the
+  user"), the whole suite, and a new Review:
   ```sh
   node $SKILL/server.mjs patch <<'PATCH'
   {
@@ -353,8 +379,9 @@ Write a report and set `stage: "converge"` in the same patch. The server stamps 
 (`C-001`, `C-002`…).
 
 - **`"verdict": "Not converged"`**: each gap becomes a task in the same patch, and `gaps`
-  names them in `taskIds`. Set `stage: "implement"` and run them test-first, then the whole
-  suite, a new Review, and Converge again. That is the loop.
+  names them in `taskIds`. Set `stage: "implement"` and run them test-first (after the start
+  wait, see "A manual start waits for the user"), then the whole suite, a new Review, and
+  Converge again. That is the loop.
 - **`"verdict": "Converged"`**: keep `stage: "converge"`, set `agent.status: "waiting"`
   and `wait`. The user's **确认完成** arrives as `stage.approve` with stage `converge`:
   set `"stage": "done"`.
@@ -401,8 +428,9 @@ a fresh go-ahead. The reports stay in the page as history; never rewrite or remo
 | `req.create`, `req.rename`, `req.delete` | left-pane edits | mirror them with `patch`: a new item, its `title`, or `"delete": true` |
 | `grill.send` | one round of answers, `answers: [{ id, option?, text? }]` | answer, ask the next round, `wait` |
 | `grill.finish` | the user ended the interview | write the PRD with its checklist, `stage: "prd"`, `wait` |
-| `stage.send` | edits or feedback on the stage named in `stage`: `content` for a document, `tasks` + `removedTaskIds` for the list, `text` otherwise; the task list's also carries `executor` | apply them, set `agent.handled`, `wait` |
-| `stage.approve` | the user approved the stage named in `stage`; the task list's also carries `executor` and `tasks` | write the next stage, or `"done"` on `converge`; set `agent.handled`; `wait` |
+| `stage.send` | edits or feedback on the stage named in `stage`: `content` for a document, `tasks` + `removedTaskIds` for the list, `text` otherwise; the task list's also carries `executor` and `start` | apply them, set `agent.handled`, `wait` |
+| `stage.approve` | the user approved the stage named in `stage`; the task list's also carries `executor`, `start` and `tasks` | write the next stage, or `"done"` on `converge`; set `agent.handled`; `wait` |
+| `implement.start` | the user clicked **开始实现** on a manual start; `executor` when they changed it there | confirm `implement.started`, then begin |
 | `task.veto` | the user rejected a task's `not-applicable` | write that task's failing test first, then continue |
 | `checklist.answer` | the user answered an open checklist item: `itemId`, `text` | record it as `resolved`, then see "The checklist gate" |
 | `review.decide` | the user's decision on the latest review: `action`, `findingIds` | rework: new tasks and `stage: "implement"`; pass: `stage: "converge"` |

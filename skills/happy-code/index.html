@@ -144,8 +144,14 @@
     .composer { padding: 12px 16px; border-top: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; gap: 8px; }
     .composer textarea { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); resize: vertical; }
     .composer-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-    .composer-options { display: flex; align-items: center; justify-content: flex-end; gap: 8px; font-size: 12px; color: var(--muted); }
+    .composer-options { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
     .composer-options select { background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font-size: 12px; }
+    .wait-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; padding: 12px 14px; border: 1px solid var(--accent); border-radius: 12px; background: var(--accent-soft); }
+    .wait-banner[hidden] { display: none; }
+    .wait-banner .wait-text { flex: 1 1 280px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+    .wait-banner .wait-text strong { color: var(--fg); font-size: 15px; }
+    .wait-banner label { font-size: 12px; color: var(--muted); }
+    .wait-banner select { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font-size: 12px; }
     .tab-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
     .tab-panel[hidden] { display: none; }
     .panel-bar { padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--panel-2); display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--muted); }
@@ -275,7 +281,13 @@
                 <option value="main">主 agent</option>
                 <option value="subagent">subagent</option>
               </select>
-              <span class="panel-hint" id="tasks-executor-hint">沿用你上一次的选择；单个任务可以在上面单独指定</span>
+              <label for="tasks-start">批准后</label>
+              <select id="tasks-start" aria-describedby="tasks-start-hint">
+                <option value="auto">自动开始</option>
+                <option value="manual">等我手动开始</option>
+              </select>
+              <span class="panel-hint" id="tasks-executor-hint">执行者沿用你上一次的选择，单个任务可在上面单独指定</span>
+              <span class="panel-hint" id="tasks-start-hint">手动开始时，每次进入 Implement 都等你点「开始实现」</span>
             </div>
             <div class="composer-actions">
               <button class="btn" id="tasks-send" type="button">同步任务调整给 Agent</button>
@@ -289,9 +301,23 @@
           <div class="panel-bar">
             <span id="implement-progress">执行进度：0 / 0</span>
             <span class="panel-hint" id="implement-executor"></span>
+            <span class="panel-hint" id="implement-start"></span>
             <span class="panel-hint" id="implement-suite">完整测试：尚未运行</span>
           </div>
           <div class="pane-body" id="implement-body">
+            <!-- Manual start: shown until the user clicks, and again on every re-entry into Implement -->
+            <div class="wait-banner" id="implement-wait" hidden>
+              <div class="wait-text">
+                <strong>等你开始</strong>
+                <span>这条需求设为手动开始。点「开始实现」后 Agent 才会动手；开始前仍可在 5. Task 里调整任务。</span>
+              </div>
+              <label for="implement-start-executor">执行者</label>
+              <select id="implement-start-executor" aria-label="开始前的默认执行者">
+                <option value="main">主 agent</option>
+                <option value="subagent">subagent</option>
+              </select>
+              <button class="btn primary" id="implement-begin" type="button">开始实现</button>
+            </div>
             <section class="checklist" style="margin-top: 0" id="gate-checklist" aria-label="审阅清单门禁"></section>
             <section aria-label="执行顺序">
               <h3 class="check-head">执行顺序（按依赖排列）</h3>
@@ -380,6 +406,8 @@
     };
     const EXECUTOR_LABEL = { main: "主 agent", subagent: "subagent" };
     const DEFAULT_EXECUTOR = "main";
+    const START_LABEL = { auto: "自动", manual: "手动" };
+    const DEFAULT_START = "auto";
 
     const state = {
       data: { project: "project", agent: { status: "idle", message: "", handled: 0 }, activeId: null, requirements: [] },
@@ -392,6 +420,8 @@
       dirtyTasks: false,
       // The executor picked on the Task tab but not sent yet, by requirement id.
       executorChoice: {},
+      // The start mode picked on the Task tab but not sent yet, by requirement id.
+      startChoice: {},
       stagedAnswers: {},
       sentAnswers: {},
       checkDrafts: {},
@@ -920,10 +950,16 @@
       return state.executorChoice[req.id] || req.implement?.executor || DEFAULT_EXECUTOR;
     }
 
-    // The choices never change, so a render only keeps the selected one in step.
+    // What the 批准后 option shows: the start mode picked but not sent yet, else the requirement's own.
+    function chosenStart(req) {
+      return state.startChoice[req.id] || req.implement?.start || DEFAULT_START;
+    }
+
+    // The options' choices never change, so a render only keeps the selected ones in step.
     function renderTaskOptions(req) {
-      const select = $("tasks-executor");
-      if (document.activeElement !== select) select.value = chosenExecutor(req);
+      for (const [select, chosen] of [[$("tasks-executor"), chosenExecutor(req)], [$("tasks-start"), chosenStart(req)]]) {
+        if (document.activeElement !== select) select.value = chosen;
+      }
     }
 
     function tddBadge(task) {
@@ -1053,14 +1089,16 @@
       if (kind === "stage.approve" && !confirmOpenItems(req, "tasks", "任务清单")) return;
       const text = $("tasks-reply").value.trim();
       const executor = chosenExecutor(req);
-      if (!(await post({ kind, id: req.id, stage: "tasks", text, executor, ...taskPayload(req) }))) return;
+      const start = chosenStart(req);
+      if (!(await post({ kind, id: req.id, stage: "tasks", text, executor, start, ...taskPayload(req) }))) return;
       noteUserMessage(req, "tasks", kind === "stage.approve" ? "approve" : "feedback", text || (kind === "stage.approve" ? "已批准「任务清单」" : "已同步任务调整"));
       req.tasks = structuredClone(state.localTasks);
-      // The server derives both from the event. Show them now rather than at the next poll: this
-      // requirement's own executor, and what a requirement created next will start on.
-      req.implement = { ...req.implement, executor };
+      // The server derives all of it from the event. Show it now rather than at the next poll: this
+      // requirement's own executor and start mode, and what a requirement created next will start on.
+      req.implement = { ...req.implement, executor, start, started: start === "auto" || Boolean(req.implement?.started) };
       state.data.defaults = { executor };
       delete state.executorChoice[req.id];
+      delete state.startChoice[req.id];
       $("tasks-reply").value = "";
       state.dirtyTasks = false;
       render();
@@ -1094,7 +1132,14 @@
       $("implement-suite").textContent = suite
         ? `完整测试（${suite.command}）：${suite.passed} 通过 / ${suite.failed} 失败`
         : "完整测试：尚未运行";
-      $("implement-executor").textContent = `默认执行者：${EXECUTOR_LABEL[req.implement?.executor || DEFAULT_EXECUTOR]}`;
+      const implement = req.implement || {};
+      $("implement-executor").textContent = `默认执行者：${EXECUTOR_LABEL[implement.executor || DEFAULT_EXECUTOR]}`;
+      $("implement-start").textContent = `启动方式：${START_LABEL[implement.start || DEFAULT_START]}`;
+      // Manual and not started yet: nothing moves until the user clicks 开始实现.
+      const waitingForStart = req.stage === "implement" && implement.start === "manual" && !implement.started;
+      $("implement-wait").hidden = !waitingForStart;
+      const startExecutor = $("implement-start-executor");
+      if (waitingForStart && document.activeElement !== startExecutor) startExecutor.value = chosenExecutor(req);
       renderChecklist($("gate-checklist"), req, { answerable: true });
 
       const list = $("implement-list");
@@ -1293,7 +1338,7 @@
       const actionLabel = {
         approve: "已批准", "stage.approve": "已批准", finish: "已结束访谈", "grill.finish": "已结束访谈",
         feedback: "反馈", "stage.send": "反馈", "grill.send": "本轮回答", "req.create": "新建", "req.rename": "重命名",
-        veto: "否决不适用", "task.veto": "否决不适用", "review.decide": "审查决定",
+        veto: "否决不适用", "task.veto": "否决不适用", "review.decide": "审查决定", start: "开始实现", "implement.start": "开始实现",
         "converge.continue": "要求继续循环", "checklist.answer": "确认清单项",
       };
       for (const item of items) {
@@ -1373,6 +1418,28 @@
       state.executorChoice[req.id] = $("tasks-executor").value;
       // A row left on "follow the default" now follows a different executor.
       renderTasks();
+    });
+    $("tasks-start").addEventListener("change", () => {
+      const req = currentReq();
+      if (req) state.startChoice[req.id] = $("tasks-start").value;
+    });
+    $("implement-start-executor").addEventListener("change", () => {
+      const req = currentReq();
+      if (req) state.executorChoice[req.id] = $("implement-start-executor").value;
+    });
+    // The start event is the user's alone: it is what lets tasks leave "todo" with a manual start.
+    $("implement-begin").addEventListener("click", async () => {
+      const req = currentReq();
+      if (!req) return;
+      // The default executor can be changed once more here; it goes with the start when it is.
+      const executor = chosenExecutor(req);
+      const changed = executor !== (req.implement?.executor || DEFAULT_EXECUTOR);
+      if (!(await post({ kind: "implement.start", id: req.id, stage: "implement", ...(changed ? { executor } : {}) }))) return;
+      noteUserMessage(req, "implement", "start", "开始实现");
+      req.implement = { ...req.implement, started: true, ...(changed ? { executor } : {}) };
+      delete state.executorChoice[req.id];
+      render();
+      showToast("已开始实现，Agent 会先核对审阅清单门禁");
     });
     $("tasks-send").addEventListener("click", () => sendTasks("stage.send"));
     $("tasks-approve").addEventListener("click", () => sendTasks("stage.approve"));

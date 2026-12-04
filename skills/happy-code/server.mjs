@@ -18,15 +18,20 @@ const CONVERGE_LOOP_LIMIT = 3;
 const PAGE_ONLY_KINDS = new Set(["checklist.toggle"]);
 /** Who may do a task: the main agent, or a subagent it dispatches. */
 const EXECUTORS = ["main", "subagent"];
-/** Who does a task when nobody chose. */
-const DEFAULT_EXECUTOR = "main";
 /** The allowed executors as a message quotes them. */
 const EXECUTOR_LIST = EXECUTORS.map((executor) => `"${executor}"`).join(" or ");
-/** The events on which the user chooses an executor. Every `executor` field in the state is derived from them. */
-const EXECUTOR_CHOICE_KINDS = new Set(["stage.approve", "stage.send"]);
+/** How Implement begins once the task list is approved: at once, or when the user clicks 开始实现. */
+const START_MODES = ["auto", "manual"];
+const START_MODE_LIST = START_MODES.map((mode) => `"${mode}"`).join(" or ");
+/** Who does a task when nobody chose. */
+const DEFAULT_EXECUTOR = "main";
+const DEFAULT_START = "auto";
+/** The events on which the user chooses an executor or a start mode. Every field of `implement` is derived from them. */
+const IMPLEMENT_CHOICE_KINDS = new Set(["stage.approve", "stage.send", "implement.start"]);
 
 /**
  * @typedef {"main" | "subagent"} Executor
+ * @typedef {"auto" | "manual"} StartMode
  * @typedef {{id: string, round?: number, title: string, body?: string, options?: {k: string, text: string}[], rec?: {option: string, why?: string}, status?: "open" | "answered", answer?: {option?: string, text?: string}}} GrillQuestion
  * @typedef {{id: string, stage: string, text: string, checked: boolean, resolved?: string}} ChecklistItem
  * @typedef {{id: string, title: string, status: "todo" | "doing" | "done", note?: string, seam?: string, dependsOn?: string[], assignee?: Executor, tdd?: "red" | "green" | "not-applicable", tddReason?: string}} TaskItem
@@ -36,7 +41,7 @@ const EXECUTOR_CHOICE_KINDS = new Set(["stage.approve", "stage.send"]);
  * @typedef {{id: string, title: string, detail: string, taskIds?: string[]}} ConvergeGap
  * @typedef {{id: string, at: string, verdict: "Converged" | "Not converged", summary: string, gaps: ConvergeGap[]}} ConvergeReport
  * @typedef {{id?: string, who: "user" | "agent", stage?: string, action?: string, text: string, at?: string}} ThreadItem
- * @typedef {{id: string, title: string, stage: string, grillReady?: boolean, questions: GrillQuestion[], prd: string, design: string, spec: string, plan: string, checklist: ChecklistItem[], tasks: TaskItem[], suite?: SuiteResult, reviews: ReviewReport[], convergeReports: ConvergeReport[], loopApproval?: {note: string, afterReport: number}, implement?: {executor: Executor}, thread: ThreadItem[], updatedAt: string}} RequirementItem
+ * @typedef {{id: string, title: string, stage: string, grillReady?: boolean, questions: GrillQuestion[], prd: string, design: string, spec: string, plan: string, checklist: ChecklistItem[], tasks: TaskItem[], suite?: SuiteResult, reviews: ReviewReport[], convergeReports: ConvergeReport[], loopApproval?: {note: string, afterReport: number}, implement?: {executor: Executor, start: StartMode, started: boolean, enteredAfter: number}, thread: ThreadItem[], updatedAt: string}} RequirementItem
  * @typedef {{project: string, agent: {status: "idle" | "working" | "waiting", message: string, handled: number, since: string}, activeId: string | null, requirements: RequirementItem[], defaults?: {executor: Executor}}} State
  */
 
@@ -65,7 +70,7 @@ async function readState(dataDir) {
     else throw err;
   }
   const events = await readEvents(dataDir);
-  return deriveExecutor(foldChecklist(migrate(/** @type {State} */ (state)), events), events);
+  return deriveImplement(foldChecklist(migrate(/** @type {State} */ (state)), events), events);
 }
 
 /** @param {string} dataDir @param {State} state */
@@ -149,29 +154,49 @@ function foldChecklist(state, events) {
 }
 
 /**
- * The executor belongs to the user: it is chosen on the page and arrives as an event. The server
- * derives it from the events on every read, so there is nothing for the agent to write and nothing
- * to get wrong. A requirement follows its own latest choice. One that never chose follows the
- * latest choice made before it was created: a new requirement starts on what the user picked last,
- * while a requirement that already exists never changes under a choice made for another one.
+ * `implement` belongs to the user: its fields are chosen on the page and arrive as events. The
+ * server derives them from the events on every read, so there is nothing for the agent to write
+ * and nothing to get wrong.
+ *
+ * - `executor` is the requirement's latest choice. A requirement that never chose follows the
+ *   latest choice made before it was created: a new one starts on what the user picked last, while
+ *   a requirement that already exists never changes under a choice made for another one.
+ * - `start` is the requirement's latest choice, `auto` when there is none.
+ * - `enteredAfter` is the last event there was when the requirement last entered Implement. The
+ *   server records it on every entry, so coming back to Implement asks for a fresh start.
+ * - `started` is always true with `auto`; with `manual` once an `implement.start` came after `enteredAfter`.
  * @param {State} state @param {any[]} events @returns {State}
  */
-function deriveExecutor(state, events) {
-  const choices = events.filter((e) => e && EXECUTOR_CHOICE_KINDS.has(e.kind) && e.stage === "tasks" && EXECUTORS.includes(e.executor));
+function deriveImplement(state, events) {
+  const choices = events.filter((e) => e && IMPLEMENT_CHOICE_KINDS.has(e.kind) && (e.kind === "implement.start" || e.stage === "tasks"));
   /** @param {any[]} list @returns {Executor | undefined} */
-  const lastExecutor = (list) => /** @type {Executor | undefined} */ (list.at(-1)?.executor);
+  const lastExecutor = (list) => /** @type {Executor | undefined} */ (list.findLast((e) => EXECUTORS.includes(e.executor))?.executor);
+  /** @param {any[]} list @returns {StartMode | undefined} */
+  const lastStart = (list) => /** @type {StartMode | undefined} */ (list.findLast((e) => START_MODES.includes(e.start))?.start);
   for (const req of state.requirements) {
     // A requirement made any other way than in the page has no creation event, so nothing was chosen before it.
     const createdSeq = events.find((e) => e && e.kind === "req.create" && e.id === req.id)?.seq ?? 0;
-    const own = lastExecutor(choices.filter((e) => e.id === req.id));
-    req.implement = { ...req.implement, executor: own ?? lastExecutor(choices.filter((e) => e.seq < createdSeq)) ?? DEFAULT_EXECUTOR };
+    const own = choices.filter((e) => e.id === req.id);
+    const start = lastStart(own) ?? DEFAULT_START;
+    const enteredAfter = req.implement?.enteredAfter ?? 0;
+    req.implement = {
+      executor: lastExecutor(own) ?? lastExecutor(choices.filter((e) => e.seq < createdSeq)) ?? DEFAULT_EXECUTOR,
+      start,
+      started: start === "auto" || events.some((e) => e && e.kind === "implement.start" && e.id === req.id && e.seq > enteredAfter),
+      enteredAfter,
+    };
   }
   state.defaults = { executor: lastExecutor(choices) ?? DEFAULT_EXECUTOR };
   return state;
 }
 
-/** @param {State} state @param {Record<string, any>} patch @returns {State} */
-function applyPatch(state, patch) {
+/**
+ * @param {State} state @param {Record<string, any>} patch
+ * @param {any[]} [events] The events there are when the patch is applied: entering Implement is recorded against them and `implement` is derived before gating.
+ * @returns {State} */
+function applyPatch(state, patch, events = []) {
+  const eventCount = events.length;
+  const beforeTasks = new Map(state.requirements.map((r) => [r.id, r.tasks]));
   const now = new Date().toISOString();
   const next = structuredClone(state);
   if ("defaults" in patch) {
@@ -230,6 +255,8 @@ function applyPatch(state, patch) {
           thread: Array.isArray(item.thread) ? item.thread.map((/** @type {ThreadItem} */ m) => ({ ...m, at: m.at || now })) : [],
           updatedAt: now,
         };
+        // A requirement born in Implement has entered it now.
+        if (created.stage === "implement") created.implement = { executor: DEFAULT_EXECUTOR, start: DEFAULT_START, started: false, enteredAfter: eventCount };
         assertImplementAllowed(created);
         next.requirements.push(created);
         if (!next.activeId) next.activeId = created.id;
@@ -268,10 +295,18 @@ function applyPatch(state, patch) {
           thread: [...cur.thread, ...appended],
           updatedAt: now,
         };
+        // Entering Implement is the server's to notice: a manual start counts from here.
+        if (item.stage === "implement" && cur.stage !== "implement") {
+          updated.implement = { executor: DEFAULT_EXECUTOR, start: DEFAULT_START, started: false, ...cur.implement, enteredAfter: eventCount };
+        }
         assertImplementAllowed(/** @type {RequirementItem} */ (updated));
         next.requirements[idx] = /** @type {RequirementItem} */ (updated);
       }
     }
+    // Derive before checking the manual-start gate so re-entering Implement and starting a task
+    // in the same patch sees the newly reset `started: false`.
+    deriveImplement(next, events);
+    for (const req of next.requirements) assertNotWaitingForStart(beforeTasks.get(req.id) || [], req);
   }
   return next;
 }
@@ -369,6 +404,20 @@ function assertImplementAllowed(req) {
   const rounds = req.convergeReports.filter((r) => r.verdict !== "Converged").length;
   if (rounds >= CONVERGE_LOOP_LIMIT && req.loopApproval?.afterReport !== rounds) {
     throw new Error(`The converge loop has run ${rounds} rounds without converging. Wait for the user; to continue on their explicit instruction, patch loopApproval: { note, afterReport: ${rounds} }`);
+  }
+}
+
+/**
+ * With a manual start nothing leaves "todo" until the user clicks 开始实现. `started` is derived
+ * from the page's own event, so the agent cannot start on its own. Setting the stage to Implement
+ * is free: that is what makes the page ask.
+ * @param {TaskItem[]} beforeTasks @param {RequirementItem} after */
+function assertNotWaitingForStart(beforeTasks, after) {
+  if (after.implement?.start !== "manual" || after.implement.started) return;
+  const was = new Map(beforeTasks.map((task) => [task.id, task.status]));
+  const moved = after.tasks.filter((task) => task.status !== "todo" && (!was.has(task.id) || was.get(task.id) === "todo"));
+  if (moved.length) {
+    throw new Error(`Requirement ${after.id} is waiting for the user to start Implement: set agent.status to "waiting", say so in agent.message, and wait. ${moved.map((task) => task.id).join(", ")} cannot leave "todo" before implement.start`);
   }
 }
 
@@ -514,6 +563,7 @@ function eventText(event) {
   // Keep in sync with STAGE_NAME and the approve handlers in index.html.
   // Before the tasks check: an approval from the task tab carries the list too.
   if (event.kind === "stage.approve") return `已批准「${STAGE_NAME[event.stage] || event.stage || ""}」`;
+  if (event.kind === "implement.start") return "开始实现";
   if (Array.isArray(event.tasks)) return "已同步任务调整";
   if (event.kind === "review.decide") return event.action === "pass" ? "审查结论：通过，进入收敛" : `审查结论：要改（${Array.isArray(event.findingIds) ? event.findingIds.length : 0} 条发现）`;
   if (event.kind === "converge.continue") return "要求继续收敛循环";
@@ -555,6 +605,9 @@ async function startServer(dataDir, port) {
         // An executor that is not one would silently count as "no choice": reject it here instead.
         if (body.executor !== undefined && !EXECUTORS.includes(body.executor)) {
           return sendJson(res, 400, { error: `executor must be ${EXECUTOR_LIST}` });
+        }
+        if (body.start !== undefined && !START_MODES.includes(body.start)) {
+          return sendJson(res, 400, { error: `start must be ${START_MODE_LIST}` });
         }
         const event = await appendEvent(dataDir, body);
         return sendJson(res, 201, { event });
@@ -690,9 +743,8 @@ try {
     const filePath = opt(args, "--file");
     const raw = filePath ? await readFile(filePath, "utf8") : await readStdin();
     const patch = JSON.parse(raw);
-    // Derived again after the patch, so a requirement the patch just created is written with its executor too.
     const [state, events] = await Promise.all([readState(dataDir), readEvents(dataDir)]);
-    const next = deriveExecutor(applyPatch(state, patch), events);
+    const next = applyPatch(state, patch, events);
     await writeState(dataDir, next);
     console.log(JSON.stringify({ ok: true, requirements: next.requirements.length, handled: next.agent.handled }));
   } else if (cmd === "poll") {

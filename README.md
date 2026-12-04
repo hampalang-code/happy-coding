@@ -75,6 +75,7 @@ PRD、设计、Spec、Plan 和任务清单各自带一份 3–6 条的审阅清�
 - 审阅清单只能由你勾选；进入 Implement 前不能有未确认项。
 - 收敛循环最多自动运行 3 轮，之后要等你明确同意。
 - 执行者只能由你选：`implement.executor` 与 `defaults.executor` 由服务端从你的批准和同步事件推导，Agent 的 patch 写不了；任务的 `assignee` 只能是主 agent 或 subagent。
+- 启动方式只能由你选：`implement.start`、`started`、`enteredAfter` 同样由服务端推导。设为「等我手动开始」的需求，在你点「开始实现」之前任务不会离开待办；每次重新进入 Implement 都要再点一次。
 - 审查报告和收敛报告只能追加，已提交的报告只接受你的决定。
 - 旧版数据（`requirement` 字段与阶段）读取时自动迁移为 PRD。
 
