@@ -11,42 +11,45 @@ import { fileURLToPath } from "node:url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const htmlPath = join(__dirname, "index.html");
 
-/** The pipeline a requirement walks: 访谈 → PRD → 设计 → Spec → Plan → Task → Implement → Review → Converge. */
-const STAGES = ["grill", "prd", "design", "spec", "plan", "tasks", "implement", "review", "converge", "done"];
-/** The converge loop (Converge finds gaps → Implement → Review → Converge) may run this far on its own. */
-const CONVERGE_LOOP_LIMIT = 3;
-/** Events the page owns outright. The server folds them into state.json and never hands them to the agent. */
-const PAGE_ONLY_KINDS = new Set(["checklist.toggle"]);
+/** The pipeline a requirement walks: Grilling → PRD → Design → Spec → Plan → Implement → Review. */
+const STAGES = ["grill", "prd", "design", "spec", "plan", "implement", "review", "done"];
 /** Who may do a task: the main agent, or a subagent it dispatches. */
 const EXECUTORS = ["main", "subagent"];
-/** The allowed executors as a message quotes them. */
-const EXECUTOR_LIST = EXECUTORS.map((executor) => `"${executor}"`).join(" or ");
-/** How Implement begins once the task list is approved: at once, or when the user clicks 开始实现. */
+/** How Implement begins once the Plan is approved: at once, or when the user clicks 开始实现. */
 const START_MODES = ["auto", "manual"];
-const START_MODE_LIST = START_MODES.map((mode) => `"${mode}"`).join(" or ");
 /** Who does a task when nobody chose. */
 const DEFAULT_EXECUTOR = "main";
 const DEFAULT_START = "auto";
-/** The events on which the user chooses an executor or a start mode. Every field of `implement` is derived from them. */
-const IMPLEMENT_CHOICE_KINDS = new Set(["stage.approve", "stage.send", "implement.start"]);
+/** The values as a message quotes them: `"a", "b" or "c"`. @param {readonly string[]} values */
+const quotedOr = (values) => values.map((value) => `"${value}"`).join(", ").replace(/, ([^,]+)$/, " or $1");
+const EXECUTOR_LIST = quotedOr(EXECUTORS);
+const START_MODE_LIST = quotedOr(START_MODES);
 /** Task fields that name who does it or where: a patch with `null` drops them, back to what the user chose. */
-const ERASABLE_TASK_FIELDS = ["assignee", "by", "isolated", "worktree"];
+const ERASABLE_TASK_FIELDS = ["by", "isolated", "worktree"];
+/** A task's size, by how many files it is likely to touch. A bigger task is split further before it is planned. */
+const TASK_SIZES = ["XS", "S", "M", "L"];
+const TASK_SIZE_LIST = quotedOr(TASK_SIZES);
+/** Task fields that are a list of lines, and those that are one piece of text. */
+/** @type {readonly ["acceptance", "verify", "files"]} */
+const TASK_LISTS = ["acceptance", "verify", "files"];
+/** @type {readonly ["detail", "note", "seam", "tddReason"]} */
+const TASK_TEXTS = ["detail", "note", "seam", "tddReason"];
 
 /**
  * @typedef {"main" | "subagent"} Executor
  * @typedef {"auto" | "manual"} StartMode
- * @typedef {{id: string, round?: number, title: string, body?: string, options?: {k: string, text: string}[], rec?: {option: string, why?: string}, status?: "open" | "answered", answer?: {option?: string, text?: string}}} GrillQuestion
- * @typedef {{id: string, stage: string, text: string, checked: boolean, resolved?: string}} ChecklistItem
- * @typedef {{id: string, title: string, status: "todo" | "doing" | "done", note?: string, seam?: string, dependsOn?: string[], assignee?: Executor, tdd?: "red" | "green" | "not-applicable", tddReason?: string, by?: Executor, redo?: boolean, isolated?: boolean, worktree?: {branch: string, base: string}}} TaskItem
+ * @typedef {{executor: Executor, start: StartMode}} Settings
+ * @typedef {{id: string, round?: number, title: string, body?: string, options?: {k: string, text: string}[], rec?: {option?: string, text?: string, why?: string}, deps?: string[], status?: "open" | "answered", answer?: {option?: string, text?: string, accept?: boolean}}} GrillQuestion
+ * @typedef {"XS" | "S" | "M" | "L"} TaskSize
+ * @typedef {{id: string, title: string, status: "todo" | "doing" | "done", detail?: string, acceptance?: string[], verify?: string[], files?: string[], size?: TaskSize, note?: string, seam?: string, dependsOn?: string[], tdd?: "red" | "green" | "not-applicable", tddReason?: string, by?: Executor, redo?: boolean, isolated?: boolean, worktree?: {branch: string, base: string}}} TaskItem
  * @typedef {{command: string, passed: number, failed: number, at: string}} SuiteResult
- * @typedef {{id: string, severity: "high" | "medium" | "low", title: string, detail: string, taskIds?: string[], agentNote?: AgentNote}} ReviewFinding
- * @typedef {{id: string, at: string, reviewer: "main" | "subagent", summary: string, findings: ReviewFinding[], decision?: {action: "rework" | "pass", findingIds: string[], at: string}}} ReviewReport
- * @typedef {{id: string, title: string, detail: string, taskIds?: string[], agentNote?: AgentNote}} ConvergeGap
- * @typedef {{id: string, at: string, reviewer: "main" | "subagent", verdict: "Converged" | "Not converged", summary: string, gaps: ConvergeGap[]}} ConvergeReport
+ * @typedef {{id: string, category?: "violation" | "judgement" | "missing" | "creep" | "wrong", severity: "high" | "medium" | "low", title: string, detail: string, file?: string, taskIds?: string[], agentNote?: AgentNote}} ReviewFinding
+ * @typedef {{summary: string, findings: ReviewFinding[]}} ReviewAxis
+ * @typedef {{id: string, at: string, reviewer: "main" | "subagent", fixedPoint?: string, standards: ReviewAxis, spec: ReviewAxis, decision?: {action: "rework" | "pass", findingIds: string[], at: string}}} ReviewReport
  * @typedef {{stance: "agree" | "disputed", text: string}} AgentNote
  * @typedef {{id?: string, who: "user" | "agent", stage?: string, action?: string, text: string, at?: string}} ThreadItem
- * @typedef {{id: string, title: string, stage: string, grillReady?: boolean, questions: GrillQuestion[], prd: string, design: string, spec: string, plan: string, checklist: ChecklistItem[], tasks: TaskItem[], suite?: SuiteResult, reviews: ReviewReport[], convergeReports: ConvergeReport[], loopApproval?: {note: string, afterReport: number}, implement?: {executor: Executor, start: StartMode, started: boolean, enteredAfter: number}, thread: ThreadItem[], updatedAt: string}} RequirementItem
- * @typedef {{project: string, agent: {status: "idle" | "working" | "waiting", message: string, handled: number, since: string}, activeId: string | null, requirements: RequirementItem[], defaults?: {executor: Executor}}} State
+ * @typedef {{id: string, title: string, stage: string, grillReady?: boolean, questions: GrillQuestion[], prd: string, design: string, spec: string, plan: string, tasks: TaskItem[], suite?: SuiteResult, reviews: ReviewReport[], implement?: {started: boolean, enteredAfter: number}, thread: ThreadItem[], updatedAt: string}} RequirementItem
+ * @typedef {{project: string, agent: {status: "idle" | "working" | "waiting", message: string, handled: number, since: string}, activeId: string | null, requirements: RequirementItem[], settings: Settings}} State
  */
 
 /** @param {string} dataDir @returns {State} */
@@ -56,11 +59,12 @@ function defaultState(dataDir) {
     agent: { status: "idle", message: "", handled: 0, since: new Date().toISOString() },
     activeId: null,
     requirements: [],
+    settings: { executor: DEFAULT_EXECUTOR, start: DEFAULT_START },
   };
 }
 
 /**
- * Reads state.json with what the page sent folded in and the executor fields derived, so every
+ * Reads state.json with what the page sent folded in and the user's choices derived, so every
  * reader (agent command, page, gate) sees the same thing.
  * @param {string} dataDir @returns {Promise<State>}
  */
@@ -74,7 +78,7 @@ async function readState(dataDir) {
     else throw err;
   }
   const events = await readEvents(dataDir);
-  return deriveImplement(foldChecklist(foldPageEdits(migrate(/** @type {State} */ (state)), events), events), events);
+  return deriveChoices(foldPageEdits(migrate(/** @type {State} */ (state)), events), events);
 }
 
 /** @param {string} dataDir @param {State} state */
@@ -113,58 +117,63 @@ async function appendEvent(dataDir, payload) {
   return event;
 }
 
-/** Events the agent still has to react to: new ones, minus the kinds the page owns. */
+/** Events the agent still has to react to: the new ones. */
 /** @param {{agent?: {handled?: number}}} state @param {any[]} events */
 function pendingEvents(state, events) {
-  return events.filter((e) => e && e.seq > (state.agent?.handled || 0) && !PAGE_ONLY_KINDS.has(e.kind));
+  return events.filter((e) => e && e.seq > (state.agent?.handled || 0));
 }
 
-/** Older state files named the PRD `requirement`. Fill in what later versions added. Rewritten in memory; the next write persists it. */
-/** @param {State} state @returns {State} */
+/**
+ * Older state files named the PRD `requirement`, gave the task list a stage of its own and ended
+ * in a converge loop, checked every document with a checklist, chose an executor per requirement
+ * and per task, and wrote a review as one list of findings. Bring each of those up to date.
+ * Rewritten in memory; the next write persists it.
+ * @param {State} state @returns {State}
+ */
 function migrate(state) {
   state.requirements = Array.isArray(state.requirements) ? state.requirements : [];
+  // The remembered executor is the project's setting now.
+  delete /** @type {any} */ (state).defaults;
   for (const req of state.requirements) {
     const legacy = /** @type {any} */ (req);
     if (legacy.stage === "requirement") req.stage = "prd";
+    if (legacy.stage === "tasks") req.stage = "plan";
+    // The loop that followed Review is gone: its check against the Spec is the Review's Spec axis now.
+    // Converged needs nothing more; anything else starts again at Implement, where Review follows.
+    if (legacy.stage === "converge") {
+      const last = Array.isArray(legacy.convergeReports) ? legacy.convergeReports.at(-1) : undefined;
+      req.stage = last?.verdict === "Converged" ? "done" : "implement";
+    }
     if (typeof req.prd !== "string") req.prd = typeof legacy.requirement === "string" ? legacy.requirement : "";
     delete legacy.requirement;
+    delete legacy.checklist;
+    delete legacy.loopApproval;
+    delete legacy.convergeReports;
     req.questions = Array.isArray(req.questions) ? req.questions : [];
     if (typeof req.design !== "string") req.design = "";
     if (typeof req.spec !== "string") req.spec = "";
     if (typeof req.plan !== "string") req.plan = "";
-    req.checklist = Array.isArray(req.checklist) ? req.checklist : [];
     req.tasks = Array.isArray(req.tasks) ? req.tasks : [];
-    req.reviews = Array.isArray(req.reviews) ? req.reviews : [];
-    req.convergeReports = Array.isArray(req.convergeReports) ? req.convergeReports : [];
-    // A report saved before there was a reviewer was the main agent's review of its own work.
-    for (const report of [...req.reviews, ...req.convergeReports]) {
-      if (!report.reviewer) report.reviewer = "main";
-    }
+    // Who does a task is a setting of the project now, not of the task.
+    for (const task of req.tasks) delete /** @type {any} */ (task).assignee;
+    // A report saved before there was a reviewer was the main agent's review of its own work. Before
+    // there were two axes, its one list of findings was made against the Spec.
+    req.reviews = (Array.isArray(req.reviews) ? req.reviews : []).map((report) => {
+      const old = /** @type {any} */ (report);
+      if (!old.reviewer) old.reviewer = "main";
+      if (!Array.isArray(old.findings)) return report;
+      const { findings, ...rest } = old;
+      return /** @type {ReviewReport} */ ({ ...rest, standards: { summary: "", findings: [] }, spec: { summary: typeof rest.summary === "string" ? rest.summary : "", findings } });
+    });
     req.thread = Array.isArray(req.thread) ? req.thread : [];
-  }
-  return state;
-}
-
-/**
- * A checklist tick belongs to the user, so the page records it in events.jsonl and no agent
- * turn is spent on it. Fold the ticks in whenever the state is read; the next write persists them.
- * @param {State} state @param {any[]} events @returns {State}
- */
-function foldChecklist(state, events) {
-  for (const req of state.requirements) {
-    for (const e of events) {
-      if (!e || e.kind !== "checklist.toggle" || e.id !== req.id) continue;
-      const item = req.checklist.find((c) => c.id === e.itemId);
-      if (item) item.checked = e.checked === true;
-    }
   }
   return state;
 }
 
 /** The stages whose tab is a document the user can edit and send. */
 const DOCUMENT_STAGES = ["prd", "design", "spec", "plan"];
-/** What the Task tab lets the user change on a task that exists. Its progress, its dispatch, its seam and its note are the agent's. */
-const TASK_EDIT_FIELDS = ["title", "dependsOn", "assignee"];
+/** What the Plan tab lets the user change on a task that exists. Its progress, its test seam and its dispatch are the agent's. */
+const TASK_EDIT_FIELDS = ["title", "detail", "acceptance", "verify", "dependsOn", "files", "size"];
 
 /**
  * What the page sent and the agent has not handled yet is already part of the state: the user's
@@ -204,7 +213,7 @@ function foldPageEdits(state, events) {
 
 /**
  * The patch that mirrors what the page sent, by the rule SKILL.md gives for mirroring each kind
- * of event. A task the state already has brings only what the user can edit on the Task tab, so
+ * of event. A task the state already has brings only what the user can edit on the Plan tab, so
  * the page's snapshot of it never sets a status, a test result or anything else of the agent's back.
  * @param {any} event @param {State} state @returns {any} */
 function pageEditOf(event, state) {
@@ -214,8 +223,14 @@ function pageEditOf(event, state) {
   if (!req) return null;
   if (event.kind === "req.delete") return { id: event.id, delete: true };
   if (event.kind === "req.rename") return typeof event.title === "string" ? { id: event.id, title: event.title } : null;
-  if (typeof event.content === "string" && DOCUMENT_STAGES.includes(event.stage)) return { id: event.id, [event.stage]: event.content };
-  if (Array.isArray(event.tasks) && (event.stage === "tasks" || event.kind === "task.veto")) {
+  /** @type {any} */
+  const item = { id: event.id };
+  let edits = false;
+  if (typeof event.content === "string" && DOCUMENT_STAGES.includes(event.stage)) {
+    item[event.stage] = event.content;
+    edits = true;
+  }
+  if (Array.isArray(event.tasks) && (event.stage === "plan" || event.kind === "task.veto")) {
     const existing = new Set(req.tasks.map((task) => task.id));
     const removed = (Array.isArray(event.removedTaskIds) ? event.removedTaskIds : []).map((/** @type {string} */ id) => ({ id, delete: true }));
     const edited = event.tasks.map((/** @type {any} */ task) => {
@@ -223,51 +238,65 @@ function pageEditOf(event, state) {
       const fields = TASK_EDIT_FIELDS.filter((field) => task[field] !== undefined);
       return { id: task.id, ...Object.fromEntries(fields.map((field) => [field, task[field]])) };
     });
-    return { id: event.id, tasks: [...removed, ...edited] };
+    item.tasks = [...removed, ...edited];
+    edits = true;
   }
-  return null;
+  return edits ? item : null;
 }
 
 /**
- * `implement` belongs to the user: its fields are chosen on the page and arrive as events. The
- * server derives them from the events on every read, so there is nothing for the agent to write
- * and nothing to get wrong.
+ * What a choice of a setting in an event amounts to, if it carries a valid one. The choice is made
+ * in the top bar now; before that the Task tab and the start banner sent it with their own events,
+ * so those count too.
+ * @param {any} event @returns {{executor?: Executor, start?: StartMode}}
+ */
+function settingChoice(event) {
+  if (!event || typeof event !== "object") return {};
+  const current = event.kind === "settings.change";
+  const legacy = event.kind === "implement.start" || ((event.kind === "stage.approve" || event.kind === "stage.send") && event.stage === "tasks");
+  if (!current && !legacy) return {};
+  return {
+    ...(EXECUTORS.includes(event.executor) ? { executor: /** @type {Executor} */ (event.executor) } : {}),
+    ...(START_MODES.includes(event.start) ? { start: /** @type {StartMode} */ (event.start) } : {}),
+  };
+}
+
+/**
+ * The user's choices belong to the user: they are made in the page and arrive as events. The server
+ * derives them on every read, so there is nothing for the agent to write and nothing to get wrong.
  *
- * - `executor` is the requirement's latest choice. A requirement that never chose follows the
- *   latest choice made before it was created: a new one starts on what the user picked last, while
- *   a requirement that already exists never changes under a choice made for another one.
- * - `start` is the requirement's latest choice, `auto` when there is none.
- * - `enteredAfter` is the last event there was when the requirement last entered Implement. The
+ * - `settings` are the project's, and every requirement's tasks go by them: the latest executor and
+ *   start mode chosen anywhere.
+ * - `enteredAfter` on a requirement is the last event there was when it last entered Implement. The
  *   server records it on every entry, so coming back to Implement asks for a fresh start.
- * - `started` is always true with `auto`; with `manual` once an `implement.start` came after `enteredAfter`.
+ * - `started` says whether that entry may run. It does when the start mode in force at the entry was
+ *   `auto`, so switching to manual never stops a round that is running; or when the user clicked
+ *   开始实现 since the entry; or when they switched to `auto` since, which counts as starting this
+ *   round (and switching back to manual later applies to the next entry).
  * @param {State} state @param {any[]} events @returns {State}
  */
-function deriveImplement(state, events) {
-  const choices = events.filter((e) => e && IMPLEMENT_CHOICE_KINDS.has(e.kind) && (e.kind === "implement.start" || e.stage === "tasks"));
+function deriveChoices(state, events) {
   /** @param {any[]} list @returns {Executor | undefined} */
-  const lastExecutor = (list) => /** @type {Executor | undefined} */ (list.findLast((e) => EXECUTORS.includes(e.executor))?.executor);
+  const lastExecutor = (list) => /** @type {Executor | undefined} */ (list.map(settingChoice).findLast((choice) => choice.executor)?.executor);
   /** @param {any[]} list @returns {StartMode | undefined} */
-  const lastStart = (list) => /** @type {StartMode | undefined} */ (list.findLast((e) => START_MODES.includes(e.start))?.start);
+  const lastStart = (list) => /** @type {StartMode | undefined} */ (list.map(settingChoice).findLast((choice) => choice.start)?.start);
+  const sent = events.filter((e) => e);
   for (const req of state.requirements) {
-    // A requirement made any other way than in the page has no creation event, so nothing was chosen before it.
-    const createdSeq = events.find((e) => e && e.kind === "req.create" && e.id === req.id)?.seq ?? 0;
-    const own = choices.filter((e) => e.id === req.id);
-    const start = lastStart(own) ?? DEFAULT_START;
     const enteredAfter = req.implement?.enteredAfter ?? 0;
+    const since = sent.filter((e) => e.seq > enteredAfter);
     req.implement = {
-      executor: lastExecutor(own) ?? lastExecutor(choices.filter((e) => e.seq < createdSeq)) ?? DEFAULT_EXECUTOR,
-      start,
-      started: start === "auto" || events.some((e) => e && e.kind === "implement.start" && e.id === req.id && e.seq > enteredAfter),
+      started: (lastStart(sent.filter((e) => e.seq <= enteredAfter)) ?? DEFAULT_START) === "auto"
+        || since.some((e) => (e.kind === "implement.start" && e.id === req.id) || settingChoice(e).start === "auto"),
       enteredAfter,
     };
   }
-  state.defaults = { executor: lastExecutor(choices) ?? DEFAULT_EXECUTOR };
+  state.settings = { executor: lastExecutor(sent) ?? DEFAULT_EXECUTOR, start: lastStart(sent) ?? DEFAULT_START };
   return state;
 }
 
 /**
  * @param {State} state @param {Record<string, any>} patch
- * @param {any[]} [events] The events there are when the patch is applied: entering Implement is recorded against them and `implement` is derived before gating.
+ * @param {any[]} [events] The events there are when the patch is applied: entering Implement is recorded against them and the user's choices are derived before gating.
  * @param {string} [at] What counts as now; a folded page edit is stamped with the time it was sent, so reading twice gives the same state.
  * @returns {State} */
 function applyPatch(state, patch, events = [], at) {
@@ -275,8 +304,8 @@ function applyPatch(state, patch, events = [], at) {
   const beforeTasks = new Map(state.requirements.map((r) => [r.id, r.tasks]));
   const now = at ?? new Date().toISOString();
   const next = structuredClone(state);
-  if ("defaults" in patch) {
-    throw new Error("defaults is derived by the server from the page's events and cannot be patched");
+  if ("settings" in patch || "defaults" in patch) {
+    throw new Error("settings is derived by the server from the page's events and cannot be patched");
   }
   if (typeof patch.project === "string") next.project = patch.project;
   if (patch.activeId !== undefined) next.activeId = patch.activeId;
@@ -310,29 +339,26 @@ function applyPatch(state, patch, events = [], at) {
         }
         const tasks = mergeTasks([], item.tasks);
         assertTasksValid(tasks);
-        const checklist = mergeChecklist([], item.checklist);
+        const questions = assertQuestionsValid([], item.questions);
         /** @type {RequirementItem} */
         const created = {
           id: item.id,
           title: item.title.trim(),
           stage: item.stage || "grill",
           grillReady: Boolean(item.grillReady),
-          questions: Array.isArray(item.questions) ? item.questions : [],
+          questions,
           prd: typeof item.prd === "string" ? item.prd : "",
           design: typeof item.design === "string" ? item.design : "",
           spec: typeof item.spec === "string" ? item.spec : "",
           plan: typeof item.plan === "string" ? item.plan : "",
-          checklist,
           tasks,
           ...suiteField(item.suite, now),
-          reviews: mergeReports([], item.reviews, "R", now, validateReview),
-          convergeReports: mergeReports([], item.convergeReports, "C", now, validateConvergeReport),
-          ...loopApprovalField(item.loopApproval),
+          reviews: mergeReviews([], item.reviews, now),
           thread: Array.isArray(item.thread) ? item.thread.map((/** @type {ThreadItem} */ m) => ({ ...m, at: m.at || now })) : [],
           updatedAt: now,
         };
         // A requirement born in Implement has entered it now.
-        if (created.stage === "implement") created.implement = { executor: DEFAULT_EXECUTOR, start: DEFAULT_START, started: false, enteredAfter: eventCount };
+        if (created.stage === "implement") created.implement = { started: false, enteredAfter: eventCount };
         assertImplementAllowed(created);
         next.requirements.push(created);
         if (!next.activeId) next.activeId = created.id;
@@ -341,15 +367,7 @@ function applyPatch(state, patch, events = [], at) {
         const appended = Array.isArray(item.thread)
           ? item.thread.map((/** @type {ThreadItem} */ m) => ({ ...m, at: m.at || now }))
           : [];
-        const questions = [...(cur.questions || [])];
-        if (Array.isArray(item.questions)) {
-          for (const q of item.questions) {
-            if (!q || typeof q.id !== "string") continue;
-            const qi = questions.findIndex((existing) => existing.id === q.id);
-            if (qi === -1) questions.push({ status: "open", ...q });
-            else questions[qi] = { ...questions[qi], ...q };
-          }
-        }
+        const questions = assertQuestionsValid(cur.questions || [], item.questions);
         const tasks = mergeTasks(cur.tasks, item.tasks);
         assertTasksValid(tasks);
         const updated = {
@@ -362,18 +380,15 @@ function applyPatch(state, patch, events = [], at) {
           ...(item.design !== undefined ? { design: String(item.design) } : {}),
           ...(item.spec !== undefined ? { spec: String(item.spec) } : {}),
           ...(item.plan !== undefined ? { plan: String(item.plan) } : {}),
-          checklist: mergeChecklist(cur.checklist, item.checklist),
           tasks,
           ...(item.suite === null ? { suite: undefined } : suiteField(item.suite, now)),
-          ...(item.reviews !== undefined ? { reviews: mergeReports(cur.reviews, item.reviews, "R", now, validateReview) } : {}),
-          ...(item.convergeReports !== undefined ? { convergeReports: mergeReports(cur.convergeReports, item.convergeReports, "C", now, validateConvergeReport) } : {}),
-          ...loopApprovalField(item.loopApproval),
+          ...(item.reviews !== undefined ? { reviews: mergeReviews(cur.reviews, item.reviews, now) } : {}),
           thread: [...cur.thread, ...appended],
           updatedAt: now,
         };
         // Entering Implement is the server's to notice: a manual start counts from here.
         if (item.stage === "implement" && cur.stage !== "implement") {
-          updated.implement = { executor: DEFAULT_EXECUTOR, start: DEFAULT_START, started: false, ...cur.implement, enteredAfter: eventCount };
+          updated.implement = { started: false, ...cur.implement, enteredAfter: eventCount };
         }
         assertImplementAllowed(/** @type {RequirementItem} */ (updated));
         next.requirements[idx] = /** @type {RequirementItem} */ (updated);
@@ -381,14 +396,39 @@ function applyPatch(state, patch, events = [], at) {
     }
     // Derive before checking the manual-start gate so re-entering Implement and starting a task
     // in the same patch sees the newly reset `started: false`.
-    deriveImplement(next, events);
+    deriveChoices(next, events);
     for (const req of next.requirements) assertNotWaitingForStart(beforeTasks.get(req.id) || [], req);
   }
   return next;
 }
 
 /**
- * Tasks must be finishable: valid TDD state, and dependencies that exist and do not loop.
+ * Questions merge by id: an entry with a known id changes what it names, an unknown one is appended.
+ * A question names the questions its answer depends on, and those must exist, as a task's must.
+ * @param {GrillQuestion[]} current @param {any} incoming @returns {GrillQuestion[]}
+ */
+function assertQuestionsValid(current, incoming) {
+  const questions = [...current];
+  if (!Array.isArray(incoming)) return questions;
+  for (const q of incoming) {
+    if (!q || typeof q.id !== "string") continue;
+    const at = questions.findIndex((existing) => existing.id === q.id);
+    if (at === -1) questions.push({ status: "open", ...q });
+    else questions[at] = { ...questions[at], ...q };
+  }
+  const ids = new Set(questions.map((question) => question.id));
+  for (const question of questions) {
+    const deps = question.deps === undefined ? [] : question.deps;
+    if (!Array.isArray(deps) || deps.some((dep) => typeof dep !== "string" || !ids.has(dep))) {
+      throw new Error(`Question ${question.id}: deps must list ids of questions in this requirement`);
+    }
+  }
+  return questions;
+}
+
+/**
+ * Tasks must be finishable and small enough to do: valid TDD state, dependencies that exist and do
+ * not loop, a size a task can have, and the Plan's fields in the shape the page edits them in.
  * Throwing here rejects the whole patch, so a rejected task never reaches state.json.
  * @param {TaskItem[]} tasks */
 function assertTasksValid(tasks) {
@@ -405,8 +445,17 @@ function assertTasksValid(tasks) {
     if (task.tdd === "not-applicable" && !(typeof task.tddReason === "string" && task.tddReason.trim())) {
       throw new Error(`Task ${task.id}: tddReason is required when tdd is "not-applicable"`);
     }
-    if (task.assignee !== undefined && !EXECUTORS.includes(task.assignee)) {
-      throw new Error(`Task ${task.id}: assignee must be ${EXECUTOR_LIST}`);
+    if (task.size !== undefined && !TASK_SIZES.includes(task.size)) {
+      throw new Error(`Task ${task.id}: size must be ${TASK_SIZE_LIST}: a bigger task is split further`);
+    }
+    for (const field of TASK_LISTS) {
+      const lines = task[field];
+      if (lines !== undefined && (!Array.isArray(lines) || lines.some((/** @type {any} */ line) => typeof line !== "string"))) {
+        throw new Error(`Task ${task.id}: ${field} must be a list of lines`);
+      }
+    }
+    for (const field of TASK_TEXTS) {
+      if (task[field] !== undefined && typeof task[field] !== "string") throw new Error(`Task ${task.id}: ${field} must be text`);
     }
     if (task.by !== undefined && !EXECUTORS.includes(task.by)) {
       throw new Error(`Task ${task.id}: by must be ${EXECUTOR_LIST}`);
@@ -445,10 +494,10 @@ function assertTasksValid(tasks) {
 }
 
 /**
- * Tasks merge by id, so one task moves forward (`{ id, status: "doing" }`) or a converge gap is
- * appended without resending the whole list and losing the other task's fields. `{ id, delete: true }`
- * removes one; `{ id, assignee: null }` drops the per-task executor, so the task follows the
- * requirement's default again. The merged list must still be valid: a dependency whose task is
+ * Tasks merge by id, so one task moves forward (`{ id, status: "doing" }`) or a finding the user
+ * accepted is appended without resending the whole list and losing the other tasks' fields.
+ * `{ id, delete: true }` removes one. `{ id, by: null }` drops what a command set, so the task is
+ * back to what the user chose. The merged list must still be valid: a dependency whose task is
  * gone rejects the patch.
  * @param {TaskItem[]} current @param {any} incoming @returns {TaskItem[]}
  */
@@ -479,64 +528,24 @@ function mergeTasks(current, incoming) {
   return list;
 }
 
-/**
- * Implement starts only when the user has confirmed every review-checklist item, by ticking it
- * or by answering the agent's question about it, and when the converge loop is still allowed to run.
- * @param {RequirementItem} req */
+/** Implement needs something to do: the Plan's task list. @param {RequirementItem} req */
 function assertImplementAllowed(req) {
   if (req.stage !== "implement") return;
   if (!req.tasks.length) throw new Error("Implement needs at least one task");
-  const open = req.checklist.filter((c) => !c.checked && !c.resolved);
-  if (open.length) {
-    throw new Error(`Checklist not confirmed yet (${open.map((c) => c.id).join(", ")}): ask the user in the page about each unchecked item before implementing`);
-  }
-  const rounds = req.convergeReports.filter((r) => r.verdict !== "Converged").length;
-  if (rounds >= CONVERGE_LOOP_LIMIT && req.loopApproval?.afterReport !== rounds) {
-    throw new Error(`The converge loop has run ${rounds} rounds without converging. Wait for the user; to continue on their explicit instruction, patch loopApproval: { note, afterReport: ${rounds} }`);
-  }
 }
 
 /**
  * With a manual start nothing leaves "todo" until the user clicks 开始实现. `started` is derived
- * from the page's own event, so the agent cannot start on its own. Setting the stage to Implement
+ * from the page's own events, so the agent cannot start on its own. Setting the stage to Implement
  * is free: that is what makes the page ask.
  * @param {TaskItem[]} beforeTasks @param {RequirementItem} after */
 function assertNotWaitingForStart(beforeTasks, after) {
-  if (after.implement?.start !== "manual" || after.implement.started) return;
+  if (after.implement?.started !== false) return;
   const was = new Map(beforeTasks.map((task) => [task.id, task.status]));
   const moved = after.tasks.filter((task) => task.status !== "todo" && (!was.has(task.id) || was.get(task.id) === "todo"));
   if (moved.length) {
     throw new Error(`Requirement ${after.id} is waiting for the user to start Implement: set agent.status to "waiting", say so in agent.message, and wait. ${moved.map((task) => task.id).join(", ")} cannot leave "todo" before implement.start`);
   }
-}
-
-/**
- * Checklist items merge by id. Only the user ticks: a patch may add items or record the user's
- * answer in `resolved`, never set `checked`.
- * @param {ChecklistItem[]} current @param {any} incoming */
-function mergeChecklist(current, incoming) {
-  const list = [...current];
-  if (!Array.isArray(incoming)) return list;
-  for (const entry of incoming) {
-    if (!entry || typeof entry.id !== "string" || !entry.id.trim()) throw new Error("Each checklist entry needs an id");
-    if ("checked" in entry) {
-      throw new Error(`Checklist item ${entry.id}: only the user can tick it. Record their answer with "resolved" instead`);
-    }
-    const at = list.findIndex((c) => c.id === entry.id);
-    if (at === -1) {
-      if (typeof entry.text !== "string" || !entry.text.trim() || typeof entry.stage !== "string") {
-        throw new Error(`New checklist item ${entry.id} needs a stage and text`);
-      }
-      list.push({ id: entry.id, stage: entry.stage, text: entry.text.trim(), checked: false, ...(entry.resolved ? { resolved: String(entry.resolved) } : {}) });
-    } else {
-      list[at] = {
-        ...list[at],
-        ...(entry.text !== undefined ? { text: String(entry.text) } : {}),
-        ...(entry.resolved !== undefined ? { resolved: String(entry.resolved) } : {}),
-      };
-    }
-  }
-  return list;
 }
 
 /** @param {any} value @param {string} now @returns {Record<string, unknown>} */
@@ -548,77 +557,77 @@ function suiteField(value, now) {
   return { suite: { command: value.command, passed: value.passed, failed: value.failed, at: typeof value.at === "string" ? value.at : now } };
 }
 
-/** The user's go-ahead for one more converge round past the limit. `null` withdraws it. */
-/** @param {any} value @returns {Record<string, unknown>} */
-function loopApprovalField(value) {
-  if (value === undefined) return {};
-  if (value === null) return { loopApproval: undefined };
-  if (!value || typeof value.note !== "string" || !value.note.trim() || !Number.isSafeInteger(value.afterReport)) {
-    throw new Error("loopApproval needs the user's note and afterReport (the number of not-converged rounds so far)");
-  }
-  return { loopApproval: { note: value.note.trim(), afterReport: value.afterReport } };
-}
-
 /**
- * Reviews and converge reports are a history: a patch appends a new report, or records the
- * user's decision on a known one by id. The server stamps ids and times.
- * @template T
- * @param {T[]} current @param {any} incoming @param {"R" | "C"} prefix @param {string} now
- * @param {(entry: any, id: string, now: string) => T} validate @returns {T[]} */
-function mergeReports(current, incoming, prefix, now, validate) {
-  const name = prefix === "R" ? "reviews" : "convergeReports";
+ * Reviews are a history: a patch appends a new report, or records the user's decision on a known
+ * one by id. The server stamps ids and times.
+ * @param {ReviewReport[]} current @param {any} incoming @param {string} now @returns {ReviewReport[]} */
+function mergeReviews(current, incoming, now) {
   if (incoming === undefined) return [...current];
-  if (!Array.isArray(incoming)) throw new Error(`${name} must be an array`);
+  if (!Array.isArray(incoming)) throw new Error("reviews must be an array");
   const list = [...current];
   for (const entry of incoming) {
-    if (!entry || typeof entry !== "object") throw new Error(`${name} entries must be objects`);
-    const at = typeof entry.id === "string" ? list.findIndex((r) => /** @type {any} */ (r).id === entry.id) : -1;
+    if (!entry || typeof entry !== "object") throw new Error("reviews entries must be objects");
+    const at = typeof entry.id === "string" ? list.findIndex((r) => r.id === entry.id) : -1;
     if (at === -1) {
-      list.push(validate(entry, `${prefix}-${String(list.length + 1).padStart(3, "0")}`, now));
+      list.push(validateReview(entry, `R-${String(list.length + 1).padStart(3, "0")}`, now));
       continue;
     }
     const decision = entry.decision;
     if (!decision || !["rework", "pass"].includes(decision.action) || !Array.isArray(decision.findingIds)) {
       throw new Error(`Only a decision { action: "rework" | "pass", findingIds: [...] } may be merged into report ${entry.id}; anything else is a new report`);
     }
-    const existing = /** @type {any} */ (list[at]);
-    list[at] = { ...existing, decision: { action: decision.action, findingIds: decision.findingIds.map(String), at: now } };
+    list[at] = { ...list[at], decision: { action: decision.action, findingIds: decision.findingIds.map(String), at: now } };
   }
   return list;
 }
 
-/** @param {any} entry @param {string} id @param {string} now @returns {ReviewReport} */
-function validateReview(entry, id, now) {
-  if (!Array.isArray(entry.findings)) throw new Error(`Review ${id} needs a findings array`);
-  const reviewer = reviewerOf(entry, `Review ${id}`);
-  /** @type {ReviewFinding[]} */
-  const findings = entry.findings.map((/** @type {any} */ f, /** @type {number} */ index) => {
-    if (!f || typeof f.title !== "string" || !f.title.trim()) throw new Error(`Review ${id}: finding ${index + 1} needs a title`);
-    const severity = f.severity ?? "medium";
-    if (!["high", "medium", "low"].includes(severity)) throw new Error(`Review ${id}: finding ${index + 1} severity must be high, medium or low`);
-    return {
-      id: typeof f.id === "string" ? f.id : `${id}-${index + 1}`,
-      severity,
-      title: f.title.trim(),
-      detail: typeof f.detail === "string" ? f.detail : "",
-      ...(Array.isArray(f.taskIds) ? { taskIds: f.taskIds.map(String) } : {}),
-      ...agentNoteField(f.agentNote, `Review ${id}: finding ${index + 1}`),
-    };
-  });
-  return { id, at: now, reviewer, summary: typeof entry.summary === "string" ? entry.summary : "", findings };
-}
+/** What a finding of each axis is: a breach of a documented standard, or a smell that is a judgement call; a requirement the Spec asked for that is missing, work it never asked for, or one that looks done and is not. */
+const AXES = {
+  standards: ["violation", "judgement"],
+  spec: ["missing", "creep", "wrong"],
+};
 
-/** @param {any} entry @param {string} id @param {string} now @returns {ConvergeReport} */
-function validateConvergeReport(entry, id, now) {
-  if (entry.verdict !== "Converged" && entry.verdict !== "Not converged") throw new Error(`Converge report ${id}: verdict must be "Converged" or "Not converged"`);
-  const reviewer = reviewerOf(entry, `Converge report ${id}`);
-  const gaps = (Array.isArray(entry.gaps) ? entry.gaps : []).map((/** @type {any} */ g, /** @type {number} */ index) => ({
-    title: String(g?.title ?? ""),
-    detail: typeof g?.detail === "string" ? g.detail : "",
-    ...(Array.isArray(g?.taskIds) ? { taskIds: g.taskIds.map(String) } : {}),
-    ...agentNoteField(g?.agentNote, `Converge report ${id}: gap ${index + 1}`),
-  }));
-  return { id, at: now, verdict: entry.verdict, reviewer, summary: typeof entry.summary === "string" ? entry.summary : "", gaps };
+/**
+ * A review has two axes, and every finding belongs to one of them. The server stamps the report's
+ * id and numbers its findings across both axes, Standards first.
+ * @param {any} entry @param {string} id @param {string} now @returns {ReviewReport} */
+function validateReview(entry, id, now) {
+  if (!Array.isArray(entry.standards?.findings) || !Array.isArray(entry.spec?.findings)) {
+    throw new Error(`Review ${id} needs a standards.findings array and a spec.findings array`);
+  }
+  const reviewer = reviewerOf(entry, `Review ${id}`);
+  let numbered = 0;
+  /** @param {any} source @param {"standards" | "spec"} name @returns {ReviewAxis} */
+  const axis = (source, name) => {
+    const categories = quotedOr(AXES[name]);
+    const findings = source.findings.map((/** @type {any} */ f, /** @type {number} */ index) => {
+      const where = `Review ${id}: ${name} finding ${index + 1}`;
+      if (!f || typeof f.title !== "string" || !f.title.trim()) throw new Error(`${where} needs a title`);
+      if (!AXES[name].includes(f.category)) throw new Error(`${where} category must be ${categories}`);
+      const severity = f.severity ?? "medium";
+      if (!["high", "medium", "low"].includes(severity)) throw new Error(`${where} severity must be high, medium or low`);
+      numbered += 1;
+      return {
+        id: `${id}-${numbered}`,
+        category: f.category,
+        severity,
+        title: f.title.trim(),
+        detail: typeof f.detail === "string" ? f.detail : "",
+        ...(typeof f.file === "string" && f.file ? { file: f.file } : {}),
+        ...(Array.isArray(f.taskIds) ? { taskIds: f.taskIds.map(String) } : {}),
+        ...agentNoteField(f.agentNote, where),
+      };
+    });
+    return { summary: typeof source.summary === "string" ? source.summary : "", findings };
+  };
+  return {
+    id,
+    at: now,
+    reviewer,
+    ...(typeof entry.fixedPoint === "string" && entry.fixedPoint ? { fixedPoint: entry.fixedPoint } : {}),
+    standards: axis(entry.standards, "standards"),
+    spec: axis(entry.spec, "spec"),
+  };
 }
 
 /**
@@ -636,8 +645,8 @@ function reviewerOf(entry, name) {
 const STANCES = ["agree", "disputed"];
 
 /**
- * The main agent's verdict on one finding or gap: it agrees, or it calls the finding a false
- * positive, and either way it says why. A report keeps every finding, so the note never replaces one.
+ * The main agent's verdict on one finding of a review subagent: it agrees, or it calls the finding
+ * a false positive, and either way it says why. A report keeps every finding, so the note never replaces one.
  * @param {any} note @param {string} where @returns {{agentNote?: AgentNote}}
  */
 function agentNoteField(note, where) {
@@ -659,8 +668,7 @@ function projectThread(state, events) {
     ...state,
     requirements: state.requirements.map((req) => {
       const fromEvents = events
-        // A checklist tick is the user's own bookkeeping; it does not belong in the conversation.
-        .filter((e) => e && e.id === req.id && e.kind !== "req.delete" && !PAGE_ONLY_KINDS.has(e.kind))
+        .filter((e) => e && e.id === req.id && e.kind !== "req.delete")
         .map((e) => ({ who: /** @type {const} */ ("user"), stage: e.stage || "prd", action: String(e.kind), text: eventText(e), at: e.at }));
       const thread = [...req.thread, ...fromEvents];
       thread.sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")));
@@ -677,26 +685,23 @@ function eventText(event) {
   if (event.kind === "grill.send" || event.kind === "grill.finish") {
     // Keep in sync with grillSummary() in index.html.
     const parts = (Array.isArray(event.answers) ? event.answers : [])
-      .map((/** @type {any} */ a) => `${String(a?.id || "").toUpperCase()} ${[a?.option, a?.text].filter(Boolean).join("：")}`);
+      .map((/** @type {any} */ a) => `${String(a?.id || "").toUpperCase()} ${[a?.option, a?.accept === true ? "采纳推荐" : "", a?.text].filter(Boolean).join("：")}`);
     if (event.kind === "grill.finish") return parts.length ? `结束访谈，回答 ${parts.join("；")}` : "结束访谈";
     return parts.length ? `已作答 ${parts.join("；")}` : "";
   }
   // Keep in sync with STAGE_NAME and the approve handlers in index.html.
-  // Before the tasks check: an approval from the task tab carries the list too.
   if (event.kind === "stage.approve") return `已批准「${STAGE_NAME[event.stage] || event.stage || ""}」`;
   if (event.kind === "implement.start") return "开始实现";
   if (Array.isArray(event.tasks)) return "已同步任务调整";
-  if (event.kind === "review.decide") return event.action === "pass" ? "审查结论：通过，进入收敛" : `审查结论：要改（${Array.isArray(event.findingIds) ? event.findingIds.length : 0} 条发现）`;
-  if (event.kind === "converge.continue") return "要求继续收敛循环";
-  if (event.kind === "checklist.answer") return `确认清单项「${event.itemId}」`;
+  if (event.kind === "review.decide") return event.action === "pass" ? "审查结论：通过，完成" : `审查结论：要改（${Array.isArray(event.findingIds) ? event.findingIds.length : 0} 条发现）`;
   return "已提交编辑";
 }
 
-/** The page's name for each stage, used in the thread text of an approval. */
+/** The page's name for each stage, used in the thread text of an approval. The two stages that are gone stay, so an older approval still reads right. */
 /** @type {Record<string, string>} */
 const STAGE_NAME = {
-  grill: "访谈", prd: "PRD", design: "设计", spec: "Spec", plan: "Plan",
-  tasks: "任务清单", implement: "Implement", review: "Review", converge: "Converge",
+  grill: "Grilling", prd: "PRD", design: "Design", spec: "Spec", plan: "Plan",
+  implement: "Implement", review: "Review", tasks: "Task", converge: "Converge",
 };
 
 /** @param {string} dataDir @param {number} port */
@@ -720,15 +725,15 @@ async function startServer(dataDir, port) {
       if (req.method === "POST" && url.pathname === "/api/event") {
         const body = await readJson(req);
         if (!body || typeof body.kind !== "string") return sendJson(res, 400, { error: "kind is required" });
-        if (body.kind === "checklist.toggle" && (typeof body.id !== "string" || typeof body.itemId !== "string" || typeof body.checked !== "boolean")) {
-          return sendJson(res, 400, { error: "checklist.toggle needs id, itemId and checked" });
-        }
-        // An executor that is not one would silently count as "no choice": reject it here instead.
+        // An executor or a start mode that is not one would silently count as "no choice": reject it here instead.
         if (body.executor !== undefined && !EXECUTORS.includes(body.executor)) {
           return sendJson(res, 400, { error: `executor must be ${EXECUTOR_LIST}` });
         }
         if (body.start !== undefined && !START_MODES.includes(body.start)) {
           return sendJson(res, 400, { error: `start must be ${START_MODE_LIST}` });
+        }
+        if (body.kind === "settings.change" && body.executor === undefined && body.start === undefined) {
+          return sendJson(res, 400, { error: "settings.change needs an executor or a start" });
         }
         const event = await appendEvent(dataDir, body);
         return sendJson(res, 201, { event });
@@ -885,9 +890,6 @@ function taskOf(req, taskId) {
   return task;
 }
 
-/** Who does a task: its own assignee, else the requirement's default executor. @param {RequirementItem} req @param {TaskItem} task */
-const executorOf = (req, task) => task.assignee || req.implement?.executor || DEFAULT_EXECUTOR;
-
 const NOT_A_GIT_PROJECT = 'Not a git repository with commits, and dispatch needs both. Take the degraded path: record the task with patch as { "status": "doing", "by": "subagent", "isolated": false }, let the subagent work in the main workspace one task at a time, and tell the user it is not isolated';
 
 /** @param {string} project */
@@ -960,12 +962,13 @@ async function assertNothingOfTheUsers(root, taskId, changed) {
  * The Plan's worktree setup is not run here: it is the project's, and the agent runs it.
  * @param {string} dataDir @param {string} reqId @param {string} taskId */
 async function dispatch(dataDir, reqId, taskId) {
-  const req = requirementOf(await readState(dataDir), reqId);
+  const state = await readState(dataDir);
+  const req = requirementOf(state, reqId);
   const task = taskOf(req, taskId);
   if (req.stage !== "implement") throw new CommandError(`Requirement ${reqId} is not in the implement stage (it is at "${req.stage}")`);
   if (task.status !== "todo") throw new CommandError(`Task ${taskId} is not todo (it is "${task.status}")`);
-  if (executorOf(req, task) !== "subagent") throw new CommandError(`Task ${taskId} is assigned to the main agent; dispatch is for subagents`);
-  if (req.implement?.start === "manual" && !req.implement.started) {
+  if (state.settings.executor !== "subagent") throw new CommandError(`Task ${taskId} is the main agent's under the project's executor; dispatch is for subagent tasks`);
+  if (!req.implement?.started) {
     throw new CommandError(`Task ${taskId} cannot be dispatched: requirement ${reqId} is waiting for the user to start Implement`);
   }
   const waiting = (task.dependsOn || []).filter((dep) => req.tasks.find((t) => t.id === dep)?.status !== "done");
@@ -1203,8 +1206,8 @@ try {
     const [state, events] = await Promise.all([readState(dataDir), readEvents(dataDir)]);
     const req = projectThread(state, events).requirements.find((r) => r.id === args[0]);
     if (!req) throw new Error(`No requirement ${args[0] || "(give an id)"}`);
-    // The remembered default rides along: it is what a requirement created next will start on.
-    console.log(JSON.stringify({ ...req, defaults: state.defaults }, null, 2));
+    // The project's settings ride along: who does the next task, and whether Implement waits for the user.
+    console.log(JSON.stringify({ ...req, settings: state.settings }, null, 2));
   } else if (cmd === "dispatch") {
     // Held for the whole command: the worktree and the state that names it appear together or not at all.
     await withLock(dataDir, () => dispatch(dataDir, String(args[0]), String(args[1])));

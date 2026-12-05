@@ -11,9 +11,12 @@ const BRANCH = "happy-code/req-1/t-1";
 const worktreeOf = (cwd, task, req = "req-1") => join(cwd, ".happy-code", "worktrees", `${req}-${task}`);
 const readFileUtf8 = (file) => readFile(file, "utf8");
 
-/** A git project whose requirement is in Implement, approved for subagents with an automatic start. */
+/** A git project whose requirement is in Implement, with subagents as the executor and that start mode. */
 async function subagentProject(t, { start = "auto" } = {}) {
   const cwd = await gitProject(t, "happy-code-dispatch-");
+  const server = await startProjectServer(cwd, t);
+  // Chosen before the requirement enters Implement: the mode in force at that moment is the one this round goes by.
+  await postEvent(server.url, { kind: "settings.change", executor: "subagent", start });
   await runPatch(cwd, {
     requirements: [{
       id: "req-1",
@@ -25,8 +28,6 @@ async function subagentProject(t, { start = "auto" } = {}) {
       ],
     }],
   });
-  const server = await startProjectServer(cwd, t);
-  await postEvent(server.url, { kind: "stage.approve", id: "req-1", stage: "tasks", executor: "subagent", start, tasks: [] });
   return cwd;
 }
 
@@ -131,7 +132,7 @@ test("派发：分支与 worktree 从当前 HEAD 创建", async (t) => {
 
 test("派发的前置检查：需求不在 implement 阶段", async (t) => {
   const cwd = await subagentProject(t);
-  await runPatch(cwd, { requirements: [{ id: "req-1", stage: "tasks" }] });
+  await runPatch(cwd, { requirements: [{ id: "req-1", stage: "plan" }] });
   await dispatchRefused(cwd, /not in the implement stage/);
 });
 
@@ -141,10 +142,11 @@ test("派发的前置检查：任务不是待办", async (t) => {
   await dispatchRefused(cwd, /t-1 is not todo/);
 });
 
-test("派发的前置检查：任务指派给了主 agent", async (t) => {
-  const cwd = await subagentProject(t);
-  await runPatch(cwd, { requirements: [{ id: "req-1", tasks: [{ id: "t-1", assignee: "main" }] }] });
-  await dispatchRefused(cwd, /t-1 is assigned to the main agent/);
+test("派发的前置检查：全局执行者是主 agent", async (t) => {
+  const cwd = await gitProject(t, "happy-code-dispatch-");
+  await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "implement", tasks: [{ id: "t-1", title: "搭建列表", status: "todo" }] }] });
+
+  await dispatchRefused(cwd, /t-1 is the main agent's under the project's executor; dispatch is for subagent tasks/);
 });
 
 test("派发的前置检查：手动开始的需求还没开始", async (t) => {
@@ -163,7 +165,7 @@ test("派发的前置检查：项目不是 git 仓库，错误信息指明降级
   const cwd = await tempProject(t, "happy-code-dispatch-");
   await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "implement", tasks: [{ id: "t-1", title: "搭建列表", status: "todo" }] }] });
   const server = await startProjectServer(cwd, t);
-  await postEvent(server.url, { kind: "stage.approve", id: "req-1", stage: "tasks", executor: "subagent", tasks: [] });
+  await postEvent(server.url, { kind: "settings.change", executor: "subagent" });
   const before = await show(cwd, "req-1");
   await assert.rejects(runCli(cwd, ["dispatch", "req-1", "t-1"]), (err) => err.exitCode === 1 && /Not a git repository[\s\S]*degraded path[\s\S]*isolated/.test(err.message));
   assert.deepEqual(await show(cwd, "req-1"), before);
@@ -174,7 +176,7 @@ test("派发的前置检查：git 仓库还没有提交", async (t) => {
   await runGit(cwd, ["init", "-b", "main"]);
   await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "implement", tasks: [{ id: "t-1", title: "搭建列表", status: "todo" }] }] });
   const server = await startProjectServer(cwd, t);
-  await postEvent(server.url, { kind: "stage.approve", id: "req-1", stage: "tasks", executor: "subagent", tasks: [] });
+  await postEvent(server.url, { kind: "settings.change", executor: "subagent" });
   await dispatchRefused(cwd, /Not a git repository/);
 });
 
@@ -318,11 +320,9 @@ test("收尾失败：分支上只有空提交时按收尾失败处理，用户�
 
 test("两条需求下的同名任务各有自己的 worktree，对其中一条调用 fail 不影响另一条", async (t) => {
   const cwd = await subagentProject(t);
-  const server = await startProjectServer(cwd, t);
   await runPatch(cwd, {
     requirements: [{ id: "req-2", title: "另一条需求", stage: "implement", tasks: [{ id: "t-1", title: "同名任务", status: "todo" }] }],
   });
-  await postEvent(server.url, { kind: "stage.approve", id: "req-2", stage: "tasks", executor: "subagent", tasks: [] });
   await runCli(cwd, ["dispatch", "req-1", "t-1"]);
   await runCli(cwd, ["dispatch", "req-2", "t-1"]);
 

@@ -22,21 +22,21 @@ const EDITED_PRD = "## 目标\n改过的";
 /** A project with one requirement holding this document and task list; its page talks to `server`. */
 async function project(t) {
   const cwd = await tempProject(t, "happy-code-page-edits-");
-  await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "tasks", tasks: TASKS, prd: PRD }] });
+  await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "plan", tasks: TASKS, prd: PRD }] });
   return { cwd, server: await startProjectServer(cwd, t) };
 }
 
 /** What the page posts when the user sends or approves the task list as the one given. */
 const taskEvent = (server, kind, tasks) => postEvent(server.url, {
-  kind, id: "req-1", stage: "tasks", tasks,
+  kind, id: "req-1", stage: "plan", tasks,
   removedTaskIds: TASKS.filter((task) => !tasks.some((kept) => kept.id === task.id)).map((task) => task.id),
 });
 const syncTasks = (server, tasks) => taskEvent(server, "stage.send", tasks);
 
-/** The requirement approved for a manual start and entered in Implement: it now waits for the user. */
+/** The requirement entered in Implement with a manual start: it now waits for the user. */
 async function waitingForStart(t) {
   const { cwd, server } = await project(t);
-  const { body } = await postEvent(server.url, { kind: "stage.approve", id: "req-1", stage: "tasks", executor: "main", start: "manual", tasks: [] });
+  const { body } = await postEvent(server.url, { kind: "settings.change", start: "manual" });
   await runPatch(cwd, { agent: { handled: body.event.seq }, requirements: [{ id: "req-1", stage: "implement" }] });
   return { cwd, server };
 }
@@ -109,9 +109,28 @@ test("页面的编辑：批准任务清单的事件带的清单，同样并进�
 test("页面的编辑：否决「不适用」的事件带的清单，同样并进去", async (t) => {
   const { cwd, server } = await project(t);
 
-  await postEvent(server.url, { kind: "task.veto", id: "req-1", stage: "tasks", taskId: "t-1", text: "请按 TDD 先写测试", tasks: WITHOUT_T3, removedTaskIds: ["t-3"] });
+  await postEvent(server.url, { kind: "task.veto", id: "req-1", stage: "implement", taskId: "t-1", text: "请按 TDD 先写测试", tasks: WITHOUT_T3, removedTaskIds: ["t-3"] });
 
   assert.deepEqual(taskIds(await show(cwd, "req-1")), ["t-1", "t-2"]);
+});
+
+test("页面的编辑：Plan 上改的描述、验收标准、验证步骤、文件与规模并进去", async (t) => {
+  const { cwd, server } = await project(t);
+
+  await syncTasks(server, [{ ...TASKS[0], detail: "页面上写的描述", acceptance: ["能存下一条打卡"], verify: ["node --test test/store.test.mjs"], files: ["src/store.mjs"], size: "M" }, ...TASKS.slice(1)]);
+
+  const task = (await show(cwd, "req-1")).tasks[0];
+  assert.deepEqual({ detail: task.detail, acceptance: task.acceptance, verify: task.verify, files: task.files, size: task.size }, {
+    detail: "页面上写的描述", acceptance: ["能存下一条打卡"], verify: ["node --test test/store.test.mjs"], files: ["src/store.mjs"], size: "M",
+  });
+});
+
+test("页面的编辑：页面上改出 XL 的规模不并进去", async (t) => {
+  const { cwd, server } = await project(t);
+
+  await syncTasks(server, [{ ...TASKS[0], size: "XL" }, ...TASKS.slice(1)]);
+
+  assert.equal("size" in (await show(cwd, "req-1")).tasks[0], false);
 });
 
 test("页面的编辑：页面上新建的需求，Agent 记录之前就能读到", async (t) => {
@@ -249,15 +268,15 @@ test("页面的编辑：早于 Agent 最后一次写入的编辑，不会让需�
 
 // ---- 页面缝 ----
 
-/** A page on the requirement's Task tab, where the user deletes a task and syncs; the event is not handled. */
+/** A page on the requirement's Plan tab, where the user deletes a task and syncs; the event is not handled. */
 async function pageAfterSync(t) {
   const ui = await openPage(t, { prefix: "happy-code-page-edits-ui-", activeId: "req-1", requirements: [
-    { id: "req-1", title: "每日习惯打卡", stage: "tasks", tasks: TASKS },
+    { id: "req-1", title: "每日习惯打卡", stage: "plan", tasks: TASKS },
   ] });
-  await ui.tabSelected("tasks");
+  await ui.tabSelected("plan");
   const synced = ui.startWait("同步任务调整");
   await ui.page.click('[data-delete-task="t-3"]');
-  await ui.page.click("#tasks-send");
+  await ui.page.click("#doc-send");
   await synced;
   await pollReachesPage(ui);
   return ui;
@@ -267,7 +286,7 @@ test("页面 · 页面的编辑：删掉任务并同步后，Agent 处理之前�
   const ui = await pageAfterSync(t);
 
   assert.deepEqual(
-    await ui.page.locator(".task-row").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-task-id"))),
+    await ui.page.locator("#plan-tasks .task-row").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-task-id"))),
     ["t-1", "t-2"],
   );
 });
@@ -275,7 +294,7 @@ test("页面 · 页面的编辑：删掉任务并同步后，Agent 处理之前�
 test("页面 · 页面的编辑：那之后发出的事件，带的仍是编辑后的清单", async (t) => {
   const ui = await pageAfterSync(t);
 
-  const sent = await ui.expectPageEvent("再次同步", () => ui.page.click("#tasks-send"));
+  const sent = await ui.expectPageEvent("再次同步", () => ui.page.click("#doc-send"));
 
   assert.deepEqual({ tasks: sent.tasks.map((task) => task.id), removed: sent.removedTaskIds }, { tasks: ["t-1", "t-2"], removed: [] });
 });
@@ -293,7 +312,7 @@ test("页面 · 页面的编辑：新建的需求在 Agent 记录之前不会从
 
 test("页面 · 页面的编辑：重命名的需求，Agent 处理之前经过一次轮询，名字还是新的", async (t) => {
   const ui = await openPage(t, { prefix: "happy-code-page-edits-ui-", activeId: "req-1", requirements: [
-    { id: "req-1", title: "每日习惯打卡", stage: "tasks", tasks: TASKS },
+    { id: "req-1", title: "每日习惯打卡", stage: "plan", tasks: TASKS },
   ] });
   ui.promptText = "每日习惯打卡（改）";
   const renamed = ui.startWait("重命名");
@@ -306,7 +325,7 @@ test("页面 · 页面的编辑：重命名的需求，Agent 处理之前经过�
 
 test("页面 · 页面的编辑：删掉的需求，Agent 处理之前经过一次轮询，不会回来", async (t) => {
   const ui = await openPage(t, { prefix: "happy-code-page-edits-ui-", activeId: "req-1", requirements: [
-    { id: "req-1", title: "每日习惯打卡", stage: "tasks", tasks: TASKS },
+    { id: "req-1", title: "每日习惯打卡", stage: "plan", tasks: TASKS },
   ] });
   const deleted = ui.startWait("删除");
   await ui.page.click('[data-delete-req="req-1"]');

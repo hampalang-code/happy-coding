@@ -1,24 +1,20 @@
 # Happy Code
 
-一个自包含的 coding agent skill：Agent 和你在本地 HTML 页面里协作，把一个想法从访谈一路推进到代码收敛。零安装、零后台依赖，页面服务与数据都跟着项目走。
+一个自包含的 coding agent skill：Agent 和你在本地 HTML 页面里协作，把一个想法从 Grilling 访谈一路推进到双轴代码审查并完成交付。零安装、零后台依赖，页面服务与数据都跟着项目走。
 
-## 九个阶段
+## 七个阶段
 
-每条需求依次走过九个阶段，页面上每个阶段一个标签。你负责审阅、编辑和批准，Agent 负责写文档、拆任务、写代码和检查。
+每条需求依次走过七个阶段，页面上每个阶段一个标签。你负责拍板、审阅、编辑和批准，Agent 负责深度提问、写文档、拆任务、TDD 实现和双轴审查。
 
 | 标签 | 阶段 | 内容 | 谁推进 |
 | --- | --- | --- | --- |
-| 0. 访谈 | `grill` | 多轮提问（同 grill-with-ui）：相互独立的问题每轮最多 3 个 | 你点「确认并生成 PRD」 |
-| 1. PRD | `prd` | 给人看：背景、目标用户、要解决的问题、目标与成功指标、范围 | 你批准 |
-| 2. 设计 | `design` | 给人看：信息架构、页面与流程、关键交互、视觉方向 | 你批准 |
-| 3. Spec | `spec` | 要做成什么样：只写 what & why，不写技术栈 | 你批准 |
-| 4. Plan | `plan` | 怎么实现：技术栈、架构、数据模型、API、组件树、测试缝 | 你批准 |
-| 5. Task | `tasks` | 从 Plan 拆出的任务，带依赖、按可执行顺序排列 | 你批准 |
-| 6. Implement | `implement` | 按依赖顺序逐个任务做出来，每个任务先写测试 | Agent，受清单门禁约束 |
-| 7. Review | `review` | 审查 subagent 对照 Spec 和 Plan 审查代码，只出报告；主 agent 逐条核实并附意见 | 你决定：要改，或通过 |
-| 8. Converge | `converge` | 审查 subagent 对照 Spec、Plan、任务检查代码库；主 agent 逐条核实；有缺口就补任务回 Implement，直到报告 Converged | Agent 循环，你最终确认 |
-
-PRD、设计、Spec、Plan 和任务清单各自带一份 3–6 条的审阅清单。批准时有未勾选项只是提醒；进入 Implement 前，每一项都必须由你勾选或回答，否则服务端会拒绝。
+| 0. Grilling | `grill` | 按设计树分轮推进（复刻 `grilling`）：每轮问清当前 frontier 的全部独立问题，查事实由 Agent 自己完成 | 你点「确认共识，生成 PRD」 |
+| 1. PRD | `prd` | 给人看的详细需求文档：背景痛点、用户场景、量化指标、详细功能与异常流程、业务规则、非功能需求、范围与假设 | 你批准 |
+| 2. Design | `design` | 工程技术设计：技术栈、架构、结构、数据模型、API、组件树、测试缝（及可选 `worktree 启动`） | 你批准 |
+| 3. Spec | `spec` | 复刻 `to-spec`：综合前序决策，输出 Problem Statement、Solution、User Stories、Implementation/Testing Decisions、Out of Scope | 你批准 |
+| 4. Plan | `plan` | 复刻 `planning-and-task-breakdown`：上半区是概览、阶段检查点与风险，下半区是纵向切分、可验证的任务清单（带验收标准、验证步骤、文件与 XS–L 规模） | 你批准 |
+| 5. Implement | `implement` | 复刻 `implement` + `tdd`：在批准的测试缝上红→绿逐片实现；主 agent 串行并逐任务本地提交，subagent 在独立 worktree 并行最多 3 个 | Agent，全部绿且全量测试通过后推进 |
+| 6. Review | `review` | 复刻 `code-review`：双轴并行只读 subagent 分别审查 **Standards**（仓库规范 + 12 条 Fowler 坏味道）与 **Spec**，主 agent 逐条核实并附意见、不跨轴混排 | 你决定：要改（回 Implement），或「通过并完成」 |
 
 ## 快速开始
 
@@ -39,10 +35,11 @@ PRD、设计、Spec、Plan 和任务清单各自带一份 3–6 条的审阅清�
 
 ## 页面
 
-三栏布局：
+顶栏 + 三栏布局：
 
+- **顶栏：全局设置** — 项目级的「执行者」（`主 agent` / `subagent`）与「实现启动」（`自动` / `手动`）以及主题切换；改动立刻生效并作用于后续任务/轮次。
 - **左：需求列表** — 新建、重命名、删除。
-- **中：九个阶段标签** — 当前阶段高亮，Agent 推进到新阶段时自动切过去。文档以 Markdown 渲染（含表格），可切换成编辑。
+- **中：七个阶段标签** — 当前阶段高亮，Agent 推进到新阶段时自动切过去。文档以 Markdown 渲染（含表格），可切换成编辑；Plan 面板下方直接编辑结构化任务清单。
 - **右：Agent 动态与对话** — Agent 的状态（空闲 / 工作中 / 等待你）和完整的往返记录。
 
 ## 命令
@@ -56,7 +53,7 @@ PRD、设计、Spec、Plan 和任务清单各自带一份 3–6 条的审阅清�
 | `patch` | 从 stdin 读 JSON 合并进状态；校验失败整条拒绝，不落盘 |
 | `wait` | 阻塞到页面发来新事件，输出 `{ events, latest, handledThrough }`；超时抛 `WAIT_TIMEOUT` |
 | `poll` | 非阻塞地取新事件 |
-| `show <需求 id>` | 输出单条需求，含页面发来的对话 |
+| `show <需求 id>` | 输出单条需求，含页面发来的对话与项目全局 `settings` |
 | `dispatch <需求> <任务>` | 为 `subagent` 任务建独立分支与 worktree，并标记进行中 |
 | `land <需求> <任务> -- <测试命令>` | 跑通 worktree 与主工作区测试后 squash 合并、提交并清理；失败退出码 2，被用户改动挡住退出码 3 |
 | `fail <需求> <任务>` | 清理失败任务的 worktree 与分支，退回待办并标明重做 |
@@ -67,7 +64,7 @@ PRD、设计、Spec、Plan 和任务清单各自带一份 3–6 条的审阅清�
 - `.happy-code/events.jsonl` 归页面，每个动作追加一行。
 - `.happy-code/server.json` 记录本项目的服务地址。
 
-你在页面上做的编辑发出后立刻显示。Agent 处理这个事件之前，服务端读取状态时就已把文档修改和任务清单的结构调整（增删任务、改标题和依赖）并进去，随 Agent 的下一次写入落盘，所以 Agent 再忙，轮询也不会把它们还原。过不了服务端门禁的编辑不并进去，留给 Agent 回答；已有任务的状态和测试结果不会被页面的快照改写。
+你在页面上做的编辑发出后立刻显示。Agent 处理这个事件之前，服务端读取状态时就已把文档修改和 Plan 任务清单的调整（增删任务、改标题、描述、验收标准、验证步骤、依赖、文件与规模）并进去，随 Agent 的下一次写入落盘，所以 Agent 再忙，轮询也不会把它们还原。过不了服务端门禁的编辑不并进去，留给 Agent 回答；已有任务的状态和测试结果不会被页面的快照改写。
 
 建议把 `.happy-code/` 加入项目的 `.gitignore`。
 
@@ -76,14 +73,13 @@ PRD、设计、Spec、Plan 和任务清单各自带一份 3–6 条的审阅清�
 这些规则写在 `server.mjs` 里，Agent 绕不过去：
 
 - 任务只有在测试通过（`tdd: "green"`），或写明原因的「不适用」后才能标记完成。
-- 任务的依赖必须存在且不成环。
-- 审阅清单只能由你勾选；进入 Implement 前不能有未确认项。
-- 收敛循环最多自动运行 3 轮，之后要等你明确同意。
-- 执行者只能由你选：`implement.executor` 与 `defaults.executor` 由服务端从你的批准和同步事件推导，Agent 的 patch 写不了；任务的 `assignee` 只能是主 agent 或 subagent。
-- 启动方式只能由你选：`implement.start`、`started`、`enteredAfter` 同样由服务端推导。设为「等我手动开始」的需求，在你点「开始实现」之前任务不会离开待办；每次重新进入 Implement 都要再点一次。
+- 任务的依赖必须存在且不成环；任务规模只允许 `XS`、`S`、`M`、`L`，更大的任务（如 `XL`）会被拒绝并要求继续拆小。
+- Grilling 问题的依赖（`deps`）必须指向本需求已存在的问题。
+- 全局设置只能由你在顶栏选：`settings`（`executor` 与 `start`）以及需求的 `implement`（`started`、`enteredAfter`）都由服务端从事件推导，Agent 的 patch 写不了。
+- 启动方式为「手动」时，进入 Implement 后在你点「开始实现」（或把顶栏切回「自动」）之前，任务不会离开待办；运行中切到「手动」不打断当前轮，下次重新进入 Implement（如审查返工）时再等你点一次。
 - subagent 派发与收尾走服务端命令：在独立 worktree 里隔离开发，收尾前在 worktree 和主工作区各跑一次测试，失败或冲突自动清理并标明重做；你的暂存区或重叠的未提交改动会直接挡住收尾（退出码 3），绝不替你 stash 或提交，也永不推送。
-- 审查报告和收敛报告只能追加，已提交的报告只接受你的决定。每份报告标明审查者（`reviewer`）：`subagent` 独立审查，缺省是主 agent 自审；主 agent 的核实意见（`agentNote`）只能是「同意」或「认为是误报」并且带理由，取值不对的 patch 整条拒绝。至于「每条发现都附意见、一条都不删」，是 Agent 的规程（写在 SKILL.md 里），服务端不强制；页面上每条发现都带着它的意见列出来，方便你核对。
-- 旧版数据（`requirement` 字段与阶段）读取时自动迁移为 PRD。
+- 审查报告只能追加，已提交的报告只接受你的决定。每份报告必须包含 `standards` 与 `spec` 两个独立轴，发现的 `category` 必须属于所在轴（Standards 为 `violation` / `judgement`，Spec 为 `missing` / `creep` / `wrong`），标明审查者（`reviewer`：`subagent` 或缺省 `main`），主 agent 的核实意见（`agentNote`）只能是 `agree` 或 `disputed` 且必带理由，取值不对整条拒绝。
+- 旧版数据（`requirement` / `tasks` / `converge` 阶段、审阅清单、收敛报告、按任务 `assignee`、单列表审查报告）读取时在内存中自动迁移，下次写入落盘。
 
 ## 开发
 
@@ -94,7 +90,7 @@ npm test
 npm run typecheck
 ```
 
-`npm test` 使用 Node 自带的测试运行器，每条用例只断言一件事。页面用例通过 Playwright 驱动真实 Chromium，派发与收尾的用例在真实的临时 git 仓库里跑；启动、等待与清理共用 `test/harness.mjs`。其中一条走完九个阶段。
+`npm test` 使用 Node 自带的测试运行器，每条用例只断言一件事。页面用例通过 Playwright 驱动真实 Chromium，派发与收尾的用例在真实的临时 git 仓库里跑；启动、等待与清理共用 `test/harness.mjs`。其中一条完整走完七个阶段。
 
 ## 目录
 
