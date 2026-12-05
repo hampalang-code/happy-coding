@@ -166,6 +166,12 @@
     .q-actions { display: flex; gap: 8px; flex-wrap: wrap; }
     .q-actions .btn { flex: 0 0 auto; padding: 6px 10px; font-size: 13px; }
     .q-note { flex: 1 1 200px; width: auto; min-width: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); font-size: 13px; }
+    /* The design interview above the Design it led to: closed until the user opens it */
+    .interview-record { margin-bottom: 14px; }
+    .interview-record > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); }
+    .interview-record[open] > summary { margin-bottom: 12px; }
+    /* In that record, what the user answered when it was not the recommendation */
+    .q-own { margin: 0; font-size: 13px; }
 
     .composer { padding: 12px 16px; border-top: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; gap: 8px; }
     .composer textarea { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); resize: vertical; }
@@ -254,7 +260,7 @@
         </div>
         <div class="empty" id="center-empty">在左侧新建或选择一条需求开始协作。</div>
 
-        <!-- 0. Grilling -->
+        <!-- 0. Grilling; the same panel carries the design interview on the Design tab until its document exists -->
         <div class="tab-panel" id="panel-grill" hidden>
           <div class="panel-bar">
             <span id="grill-progress">Grilling 进度：第 1 轮 · 已答 0 / 共 0 题</span>
@@ -278,6 +284,11 @@
             <button class="btn icon" id="toggle-edit-mode" type="button">编辑</button>
           </div>
           <div class="pane-body">
+            <!-- The design interview once its document exists: kept above it, closed until opened -->
+            <details class="interview-record" id="design-interview-record" hidden>
+              <summary></summary>
+              <div class="grill-list" id="design-interview-view"></div>
+            </details>
             <div class="md-preview" id="doc-preview"></div>
             <textarea class="doc-editor" id="doc-editor" hidden placeholder="在此编辑 Markdown 内容…"></textarea>
             <section class="plan-tasks" id="plan-tasks" hidden aria-label="任务清单">
@@ -404,6 +415,9 @@
       pendingSettings: {},
       stagedAnswers: {},
       sentAnswers: {},
+      // The remark for the round, one per interview: it stays with its interview when the user switches tabs.
+      notes: { grill: "", design: "" },
+      noteScope: null,
       lastStateJson: "",
     };
 
@@ -575,6 +589,9 @@
           state.dirtyTasks = false;
           state.stagedAnswers = {};
           state.sentAnswers = {};
+          // Each requirement has its own interviews, and so its own remarks for them.
+          state.notes = { grill: "", design: "" };
+          state.noteScope = null;
           state.knownStage = req.stage;
           state.activeTab = STAGES.includes(req.stage) ? req.stage : "review";
           render();
@@ -635,18 +652,26 @@
         btn.dataset.isStage = String(Boolean(req) && btn.dataset.tab === req.stage);
       }
       const isDocTab = Boolean(req && DOCS[state.activeTab]);
+      // The interview the open tab shows: the first tree on Grilling, the design tree on Design until its document exists.
+      const interview = interviewOn(state.activeTab, req);
       $("center-empty").hidden = Boolean(req);
-      $("panel-grill").hidden = !req || state.activeTab !== "grill";
-      $("panel-doc").hidden = !isDocTab;
+      $("panel-grill").hidden = !interview;
+      $("panel-doc").hidden = !isDocTab || Boolean(interview);
       $("panel-build").hidden = !req || state.activeTab !== "build";
       $("panel-review").hidden = !req || state.activeTab !== "review";
       $("detail-title").textContent = req ? req.title : "请选择或新建一条需求";
       $("detail-stage").textContent = req ? `当前阶段：${STAGE_LABEL[req.stage] || req.stage}` : "";
       if (!req) return;
 
-      if (state.activeTab === "grill") {
-        updateGrillBar(req);
-        renderGrill(req);
+      if (interview) {
+        // Whichever tab the user types it in, a remark belongs to one interview.
+        if (state.noteScope !== interview) {
+          if (state.noteScope) state.notes[state.noteScope] = $("grill-note").value;
+          $("grill-note").value = state.notes[interview];
+          state.noteScope = interview;
+        }
+        updateGrillBar(req, interview);
+        renderGrill(req, interview);
       } else if (isDocTab) {
         const info = DOCS[state.activeTab];
         const isPlan = state.activeTab === "plan";
@@ -656,6 +681,8 @@
         $("doc-approve").textContent = info.approve;
         $("panel-doc").dataset.doc = state.activeTab;
         $("plan-tasks").hidden = !isPlan;
+        $("design-interview-record").hidden = true;
+        if (state.activeTab === "design") renderDesignRecord(req);
         $("doc-preview").hidden = state.editMode;
         $("doc-editor").hidden = !state.editMode;
         $("toggle-edit-mode").textContent = state.editMode ? "预览" : "编辑";
@@ -673,7 +700,25 @@
       }
     }
 
-    // ---- 0. Grilling ----
+    // ---- Interviews: 0. Grilling, and the design interview before 2. Design ----
+
+    // The two interviews of a requirement. Each is asked on its own tab, each ends in one document,
+    // and each has the agent say it is walked to the end in its own flag.
+    const INTERVIEWS = {
+      grill: { progress: "Grilling 进度", ready: "grillReady", doc: "PRD", note: "对本轮 Grilling 的整体补充说明（可选）…", waiting: "等待 Agent 提出第一轮问题。" },
+      design: { progress: "Design 访谈进度", ready: "designReady", doc: "Design", note: "对本轮 Design 访谈的整体补充说明（可选）…", waiting: "等待 Agent 基于 PRD 提出第一轮 Design 访谈问题。" },
+    };
+
+    // The questions of one interview. A question of the design interview says so in `scope`; the others are the first tree's.
+    const questionsOf = (req, scope) => (req.questions || []).filter((q) => (q.scope === "design") === (scope === "design"));
+
+    // Which interview a tab shows, if any: Grilling always; Design for as long as the requirement is there without a Design.
+    function interviewOn(tab, req) {
+      if (!req) return null;
+      if (tab === "grill") return "grill";
+      if (tab === "design" && req.stage === "design" && !String(req.design || "").trim()) return "design";
+      return null;
+    }
 
     // staged: being edited, goes out with the next send. sent: already sent, shown until the
     // agent confirms it with status "answered". merged: what the card displays.
@@ -685,20 +730,23 @@
       return { confirmed, merged: { ...(q.answer || {}), ...sent, ...staged }, isStaged: filled(staged), isSent: filled(sent) };
     }
 
-    // One primary button per round. "Generate PRD" only becomes prominent once the agent says the
-    // design tree is walked and nothing is assumed (grillReady).
-    function updateGrillBar(req) {
-      const views = (req.questions || []).map(answerView);
+    // One primary button per round. "Generate" only becomes prominent once the agent says the
+    // design tree is walked and nothing is assumed (the interview's ready flag).
+    function updateGrillBar(req, scope) {
+      const interview = INTERVIEWS[scope];
+      const questions = questionsOf(req, scope);
+      const views = questions.map(answerView);
       const stagedCount = views.filter((v) => v.isStaged).length;
       const answered = views.filter((v) => v.confirmed || v.isStaged || v.isSent).length;
-      const round = (req.questions || []).reduce((max, q) => Math.max(max, Number(q.round) || 1), 1);
-      $("grill-progress").textContent = `Grilling 进度：第 ${round} 轮 · 已答 ${answered} / 共 ${views.length} 题`;
+      const round = questions.reduce((max, q) => Math.max(max, Number(q.round) || 1), 1);
+      $("grill-progress").textContent = `${interview.progress}：第 ${round} 轮 · 已答 ${answered} / 共 ${views.length} 题`;
       $("grill-send").textContent = `发送本轮回答给 Agent（已作答 ${stagedCount} 题）`;
+      $("grill-note").placeholder = interview.note;
       const finish = $("grill-finish");
-      const ready = req.grillReady === true;
+      const ready = req[interview.ready] === true;
       finish.className = ready ? "btn ok" : "btn ghost";
-      finish.textContent = ready ? "确认共识，生成 PRD" : "提前生成 PRD";
-      finish.title = ready ? "设计树已走完，没有默默假设的决定：确认我们达成了共识，再生成 PRD" : "设计树还没走完；没回答的问题会按假设写进 PRD";
+      finish.textContent = ready ? `确认共识，生成 ${interview.doc}` : `提前生成 ${interview.doc}`;
+      finish.title = ready ? "设计树已走完，没有默默假设的决定：确认我们达成了共识，再生成文档" : "设计树还没走完；没回答的问题会按假设写进文档";
     }
 
     // The recommendation as one text: the option it points at, then the answer when that says more.
@@ -711,22 +759,98 @@
       return { text: parts.join("："), option: option?.k };
     }
 
-    function renderGrill(req) {
-      const container = $("grill-view");
-      if (deferRender(container)) return;
+    // One question as a card: what was asked, the recommendation, and while the interview is open
+    // the two ways to answer it. In the record of a finished interview there is nothing left to answer.
+    function questionCard(req, q, scope, readOnly) {
+      const view = answerView(q);
+      const staged = view.merged;
+      const card = document.createElement("article");
+      card.className = "q-card" + (view.confirmed || view.isStaged || view.isSent ? " answered" : "");
+      card.dataset.questionId = q.id;
+      const head = document.createElement("div");
+      head.className = "q-head";
+      head.append(el("span", "q-title", `${q.id.toUpperCase()} · ${q.title}`));
+      const depNote = q.deps?.length ? `依赖 ${q.deps.map((d) => d.toUpperCase()).join("、")} · ` : "";
+      const status = view.confirmed ? (staged.accept ? "已确认 · 采纳推荐" : "已确认") : view.isStaged ? "待发送" : view.isSent ? "已发送" : readOnly ? "未回答" : "待回答";
+      head.append(el("span", "req-stage", `${depNote}${q.round ? `第 ${q.round} 轮 · ` : ""}${status}`));
+      card.append(head);
+      // The body may be several paragraphs, choices included.
+      if (q.body) card.append(mdNode("q-body", q.body));
+      if (Array.isArray(q.options) && q.options.length > 0) {
+        const opts = document.createElement("div");
+        opts.className = "q-options";
+        for (const opt of q.options) {
+          const chosen = staged.option === opt.k;
+          // An option of a finished interview is a mark of what was chosen, not a button.
+          const entry = readOnly ? el("div", "q-opt" + (chosen ? " selected" : "")) : document.createElement("button");
+          if (!readOnly) {
+            entry.type = "button";
+            entry.className = "q-opt" + (chosen ? " selected" : "");
+            entry.dataset.qOption = `${q.id}:${opt.k}`;
+            entry.addEventListener("click", () => {
+              state.stagedAnswers[q.id] = { ...(state.stagedAnswers[q.id] || {}), option: opt.k, accept: false };
+              renderGrill(req, scope);
+              updateGrillBar(req, scope);
+            });
+          }
+          entry.append(el("span", "", `${opt.k}. ${opt.text}`));
+          if (q.rec?.option === opt.k) entry.append(el("span", "q-rec", "推荐"));
+          opts.append(entry);
+        }
+        card.append(opts);
+      }
+      const recommendation = recommendationOf(q);
+      if (recommendation) {
+        const answer = el("div", "q-answer");
+        answer.append(el("span", "q-answer-label", "➡️ 推荐答案"));
+        answer.append(mdNode("q-answer-text", recommendation.text));
+        if (q.rec?.why) answer.append(el("p", "q-why", `理由：${q.rec.why}`));
+        card.append(answer);
+      }
+      if (readOnly) {
+        // What the user answered, when that was not the recommendation: an option, their own words, or both.
+        const chosen = (q.options || []).find((opt) => opt.k === staged.option);
+        const own = [chosen ? `${chosen.k}. ${chosen.text}` : "", staged.text].filter(Boolean).join("：");
+        if (view.confirmed && !staged.accept && own) card.append(el("p", "q-own", `你的回答：${own}`));
+        return card;
+      }
+      // Two ways to answer: take the recommendation, which is the "yes" each question is worded for, or write your own.
+      const actions = el("div", "q-actions");
+      if (recommendation) {
+        const accept = el("button", "btn" + (staged.accept ? " primary" : ""), staged.accept ? "✓ 已采纳推荐" : "采纳推荐");
+        accept.type = "button";
+        accept.dataset.qAccept = q.id;
+        accept.addEventListener("click", () => {
+          state.stagedAnswers[q.id] = { ...(state.stagedAnswers[q.id] || {}), accept: true, ...(recommendation.option ? { option: recommendation.option } : {}) };
+          renderGrill(req, scope);
+          updateGrillBar(req, scope);
+        });
+        actions.append(accept);
+      }
+      const note = document.createElement("input");
+      note.type = "text";
+      note.className = "q-note";
+      note.dataset.qNote = q.id;
+      note.placeholder = "或者写下你自己的答案…";
+      note.value = staged.text || "";
+      note.addEventListener("input", () => {
+        state.stagedAnswers[q.id] = { ...(state.stagedAnswers[q.id] || {}), text: note.value, accept: false };
+        updateGrillBar(req, scope);
+      });
+      actions.append(note);
+      card.append(actions);
+      return card;
+    }
+
+    // The questions of one interview by round, each as a card.
+    function renderQuestions(container, questions, req, scope, readOnly) {
       container.replaceChildren();
-      const questions = req.questions || [];
       if (questions.length === 0) {
-        const empty = document.createElement("div");
-        empty.className = "empty";
-        empty.textContent = "等待 Agent 提出第一轮问题。";
-        container.append(empty);
+        if (!readOnly) container.append(el("div", "empty", INTERVIEWS[scope].waiting));
         return;
       }
       let lastRound = null;
       for (const q of questions) {
-        const view = answerView(q);
-        const staged = view.merged;
         if (q.round && q.round !== lastRound) {
           const divider = document.createElement("div");
           divider.className = "round-divider";
@@ -734,72 +858,25 @@
           container.append(divider);
           lastRound = q.round;
         }
-        const card = document.createElement("article");
-        card.className = "q-card" + (view.confirmed || view.isStaged || view.isSent ? " answered" : "");
-        card.dataset.questionId = q.id;
-        const head = document.createElement("div");
-        head.className = "q-head";
-        head.append(el("span", "q-title", `${q.id.toUpperCase()} · ${q.title}`));
-        const depNote = q.deps?.length ? `依赖 ${q.deps.map((d) => d.toUpperCase()).join("、")} · ` : "";
-        head.append(el("span", "req-stage", `${depNote}${q.round ? `第 ${q.round} 轮 · ` : ""}`
-          + (view.confirmed ? (staged.accept ? "已确认 · 采纳推荐" : "已确认") : view.isStaged ? "待发送" : view.isSent ? "已发送" : "待回答")));
-        card.append(head);
-        // The body may be several paragraphs, choices included.
-        if (q.body) card.append(mdNode("q-body", q.body));
-        if (Array.isArray(q.options) && q.options.length > 0) {
-          const opts = document.createElement("div");
-          opts.className = "q-options";
-          for (const opt of q.options) {
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = "q-opt" + (staged.option === opt.k ? " selected" : "");
-            btn.dataset.qOption = `${q.id}:${opt.k}`;
-            btn.append(el("span", "", `${opt.k}. ${opt.text}`));
-            if (q.rec?.option === opt.k) btn.append(el("span", "q-rec", "推荐"));
-            btn.addEventListener("click", () => {
-              state.stagedAnswers[q.id] = { ...(state.stagedAnswers[q.id] || {}), option: opt.k, accept: false };
-              renderGrill(req);
-              updateGrillBar(req);
-            });
-            opts.append(btn);
-          }
-          card.append(opts);
-        }
-        const recommendation = recommendationOf(q);
-        if (recommendation) {
-          const answer = el("div", "q-answer");
-          answer.append(el("span", "q-answer-label", "➡️ 推荐答案"));
-          answer.append(mdNode("q-answer-text", recommendation.text));
-          if (q.rec?.why) answer.append(el("p", "q-why", `理由：${q.rec.why}`));
-          card.append(answer);
-        }
-        // Two ways to answer: take the recommendation, which is the "yes" each question is worded for, or write your own.
-        const actions = el("div", "q-actions");
-        if (recommendation) {
-          const accept = el("button", "btn" + (staged.accept ? " primary" : ""), staged.accept ? "✓ 已采纳推荐" : "采纳推荐");
-          accept.type = "button";
-          accept.dataset.qAccept = q.id;
-          accept.addEventListener("click", () => {
-            state.stagedAnswers[q.id] = { ...(state.stagedAnswers[q.id] || {}), accept: true, ...(recommendation.option ? { option: recommendation.option } : {}) };
-            renderGrill(req);
-            updateGrillBar(req);
-          });
-          actions.append(accept);
-        }
-        const note = document.createElement("input");
-        note.type = "text";
-        note.className = "q-note";
-        note.dataset.qNote = q.id;
-        note.placeholder = "或者写下你自己的答案…";
-        note.value = staged.text || "";
-        note.addEventListener("input", () => {
-          state.stagedAnswers[q.id] = { ...(state.stagedAnswers[q.id] || {}), text: note.value, accept: false };
-          updateGrillBar(req);
-        });
-        actions.append(note);
-        card.append(actions);
-        container.append(card);
+        container.append(questionCard(req, q, scope, readOnly));
       }
+    }
+
+    function renderGrill(req, scope) {
+      const container = $("grill-view");
+      if (deferRender(container)) return;
+      renderQuestions(container, questionsOf(req, scope), req, scope, false);
+    }
+
+    // The design interview stays readable above the Design it led to: closed until the user opens it.
+    function renderDesignRecord(req) {
+      const record = $("design-interview-record");
+      const questions = questionsOf(req, "design");
+      record.hidden = questions.length === 0;
+      if (record.hidden) return;
+      const rounds = new Set(questions.map((q) => Number(q.round) || 1)).size;
+      record.querySelector("summary").textContent = `生成前的 Design 访谈（${questions.length} 题 · ${rounds} 轮）`;
+      renderQuestions($("design-interview-view"), questions, req, "design", true);
     }
 
     // Same wording as eventText() in server.mjs, which later replaces this local message.
@@ -810,15 +887,19 @@
       return parts.length ? `已作答 ${parts.join("；")}` : "";
     }
 
+    // The event says which interview it is for in `stage`, and so does the agent's answer to it.
     async function sendGrill(eventKind) {
       const req = currentReq();
       if (!req) return showToast("请先选择一条需求");
+      const scope = interviewOn(state.activeTab, req) || "grill";
+      const interview = INTERVIEWS[scope];
       const text = $("grill-note").value.trim();
-      // Each answer goes out complete, so the agent can store it as-is.
-      const byId = new Map((req.questions || []).map((q) => [q.id, q]));
+      // Each answer goes out complete, so the agent can store it as-is. Only this interview's questions are answered here.
+      const byId = new Map(questionsOf(req, scope).map((q) => [q.id, q]));
       const answers = Object.keys(state.stagedAnswers)
+        .filter((qid) => byId.has(qid))
         .map((qid) => {
-          const merged = answerView(byId.get(qid) || { id: qid, status: "open" }).merged;
+          const merged = answerView(byId.get(qid)).merged;
           return {
             id: qid,
             ...(merged.accept ? { accept: true } : {}),
@@ -830,13 +911,15 @@
       if (eventKind === "grill.send" && answers.length === 0 && !text) {
         return showToast("请先采纳推荐或写下答案，再发送本轮回答");
       }
-      if (!(await post({ kind: eventKind, id: req.id, stage: "grill", answers, text }))) return;
-      noteUserMessage(req, "grill", eventKind, grillSummary(eventKind, text, answers));
+      if (!(await post({ kind: eventKind, id: req.id, stage: scope, answers, text }))) return;
+      noteUserMessage(req, scope, eventKind, grillSummary(eventKind, text, answers));
       for (const a of answers) state.sentAnswers[a.id] = { ...(a.accept ? { accept: true } : {}), ...(a.option ? { option: a.option } : {}), ...(a.text ? { text: a.text } : {}) };
-      state.stagedAnswers = {};
+      // What was staged for this interview has gone out; the other interview's stays.
+      for (const qid of byId.keys()) delete state.stagedAnswers[qid];
+      state.notes[scope] = "";
       $("grill-note").value = "";
       render();
-      showToast(eventKind === "grill.finish" ? "已确认共识，Agent 正在生成 PRD" : "本轮回答已发送给 Agent");
+      showToast(eventKind === "grill.finish" ? `已确认共识，Agent 正在生成 ${interview.doc}` : "本轮回答已发送给 Agent");
     }
 
     // ---- 1–4. Documents ----

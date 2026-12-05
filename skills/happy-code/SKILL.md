@@ -1,6 +1,6 @@
 ---
 name: happy-code
-description: Local-first Agent ↔ HTML live collaboration workbench. Walks a requirement through seven stages — Grilling (design-tree interview), detailed PRD, engineering Design, to-spec Spec, Plan (phased task breakdown), TDD Build, and five-dimension Review (code-reviewer — correctness, readability, architecture, security, performance) — with global top-bar settings for executor and manual/auto start. Runs per-project with zero install and zero backend dependencies.
+description: Local-first Agent ↔ HTML live collaboration workbench. Walks a requirement through seven stages — Grilling (design-tree interview), detailed PRD, engineering Design (behind a second design-tree interview, confirmed before it is written), to-spec Spec, Plan (phased task breakdown), TDD Build, and five-dimension Review (code-reviewer — correctness, readability, architecture, security, performance) — with global top-bar settings for executor and manual/auto start. Runs per-project with zero install and zero backend dependencies.
 ---
 
 # happy-code
@@ -25,7 +25,7 @@ files in the project workspace.
 | --- | --- | --- | --- | --- |
 | 0. Grilling | `grill` | `questions` | design-tree interview worked in rounds over the full frontier | the user confirms shared understanding (**确认共识，生成 PRD**) |
 | 1. PRD | `prd` | `prd` | detailed product requirements across 7 sections, no code | the user approves |
-| 2. Design | `design` | `design` | engineering design: stack, architecture, structure, data model, API, component tree, test seams | the user approves |
+| 2. Design | `design` | `design` | engineering design: stack, architecture, structure, data model, API, component tree, test seams — **written only after a second interview on the design tree is confirmed** | the user confirms the interview (**确认共识，生成 Design**), then approves the document |
 | 3. Spec | `spec` | `spec` | synthesis of Grilling + PRD + Design in the `to-spec` template | the user approves |
 | 4. Plan | `plan` | `plan` + `tasks` | read-only plan overview + small, verifiable, vertically sliced tasks with acceptance criteria & dependencies | the user approves |
 | 5. Build | `build` | `tasks` | test-first (`tdd`) at pre-agreed seams; main agent serial (commit per task), subagents parallel up to 3 in git worktrees | you, when all tasks and full suite are green |
@@ -57,7 +57,8 @@ plus the project-wide `settings`.
 ## 0. Grilling: relentless design-tree interview
 
 Interview the user relentlessly until you reach a shared understanding. Map the problem as a
-**design tree**: every decision branches into the decisions that hang off it.
+**design tree**: every decision branches into the decisions that hang off it. These rules govern
+the design interview before Design as well; 2. Design lists what differs there.
 
 - **Work the tree in rounds over the full frontier.** The **frontier** is every decision whose
   prerequisites are already settled — the questions you can ask *now* without guessing at answers
@@ -143,14 +144,46 @@ Chinese):
 7. `## 范围、非目标、假设与风险` — in-scope boundaries, explicit Non-goals, `假设：…` lines from any unanswered Grilling questions, and key product risks.
 
 On `stage.approve` for any document (`prd`, `design`, `spec`, `plan`), the user's edited `content`
-is already folded into state on read. Write the next stage's document and set `stage` in one
-`patch`, raising `agent.handled`, then `wait`.
+is already folded into state on read. For `design`, `spec` and `plan`, write the next stage's
+document and set `stage` in one `patch`, raising `agent.handled`, then `wait`. For `prd` the next
+stage opens with an interview instead — see 2. Design.
 
-## 2. Design: engineering design & test seams
+## 2. Design: interview first, then the engineering design
 
-Design is **engineering design** — not UI/UX mockups. Before writing it, explore the repository
-and read `GLOSSARY.md` and `docs/adr/` if they exist (use their domain vocabulary and respect
-existing ADRs; do not create them automatically).
+Design is **engineering design** — not UI/UX mockups. **It is not written as soon as the PRD is
+approved: interview first.** The design interview is 0. Grilling once more, on a second design tree
+— the engineering decisions behind the seven sections below. It is asked in the Design tab before
+the document exists, and every rule of 0. Grilling governs it: the whole frontier per round, one
+recommendation per question worded for "yes", facts found by you, decisions left to the user, and
+never an answer given for the user. What differs:
+
+- **When it starts.** On `stage.approve` of the PRD, find the facts yourself first: read the
+  approved `prd` and the answered questions of the first tree, explore the repository, and read
+  `GLOSSARY.md` and `docs/adr/` if they exist (use their domain vocabulary and respect existing
+  ADRs; do not create them automatically). Then, in one `patch`, set `stage: "design"`, add round 1
+  of the design tree's frontier, set `agent.status: "waiting"`, raise `agent.handled`, and `wait`.
+- **What it asks.** The engineering decisions the seven sections rest on: stack, architecture,
+  structure, data model, API, component tree, test seams — for example *"测试缝只选
+  `checkout(cart, paymentMethod)` 这一个，可以吗？"*. It grows as a design tree, not as a quota
+  per section: a section that leaves nothing for the user to decide gets no question.
+- **Where the questions go.** Into the same `questions` list, each with `"scope": "design"` and
+  `"round"` starting again at 1. Their ids continue after the last question the requirement has
+  (`q3…` when the first tree ended at `q2`): an id that is already taken overwrites that question.
+  `deps` may name any question of the requirement, an answered one of the first tree included.
+- **The events.** `grill.send` and `grill.finish` arrive with `stage: "design"`. Settle the answers
+  of the questions they name, recompute the frontier of **this** tree, and ask its next round.
+- **When it is walked.** Once every branch is visited and nothing is left silently assumed, patch
+  `"designReady": true` alongside the final answers and tell the user in `agent.message` to
+  confirm shared understanding (**确认共识，生成 Design**). `wait`: the server refuses the Design
+  until that `grill.finish` has arrived.
+- **On `grill.finish` with `stage: "design"`** (confirmed or early), write the Design below. Every
+  still-open design question becomes an explicit `假设：…` line in `## 假设`, an optional section
+  placed after `## 测试缝` — after `## worktree 启动` when there is one. Omit `## 假设` when
+  nothing was left open. Then set `agent.status: "waiting"`, raise `agent.handled`, and `wait` for
+  the document's approval.
+
+A patch refused with *is waiting for the user to confirm the design interview* tried to give a
+requirement its first Design without one: start the interview as above.
 
 Always include all **7 fixed sections**. If a section genuinely does not apply (for example, a
 pure CLI with no component tree), keep the heading and write `不适用` with a one-sentence reason
@@ -637,10 +670,10 @@ Only the user turns a finding into work. The page sends `review.decide` with `ac
 | --- | --- | --- |
 | `req.create`, `req.rename`, `req.delete` | left-pane edits | already in state on read; raise `agent.handled` and act on it (a new one starts Grilling) |
 | `settings.change` | top-bar change to `executor` or `start` | already reflected in `settings`; raise `agent.handled`; if waiting on manual start and `start: "auto"`, confirm `build.started` and begin |
-| `grill.send` | one round of answers: `answers: [{ id, accept?, option?, text? }]` | record answers, recompute frontier, ask next round (or set `grillReady: true`), `wait` |
-| `grill.finish` | user confirmed shared understanding (or ended early) | write detailed 7-section PRD, `stage: "prd"`, `wait` |
+| `grill.send` | one round of answers: `answers: [{ id, accept?, option?, text? }]`; `stage` is `"grill"` or `"design"`, the interview it is for | record answers, recompute that tree's frontier, ask its next round (or set `grillReady` / `designReady: true`), `wait` |
+| `grill.finish` | user confirmed shared understanding (or ended early) | `stage: "grill"`: write detailed 7-section PRD, `stage: "prd"`, `wait`. `stage: "design"`: write the Design, `wait` |
 | `stage.send` | edits or feedback on `stage` (`content` for documents; `plan` also carries `tasks` + `removedTaskIds`; `text` otherwise) | apply feedback, raise `agent.handled`, `wait` |
-| `stage.approve` | user approved `stage` (`plan` also carries `content` + `tasks`) | write the next stage in one patch, raise `agent.handled`, `wait` |
+| `stage.approve` | user approved `stage` (`plan` also carries `content` + `tasks`) | `prd`: start the design interview (2. Design); otherwise write the next stage in one patch, raise `agent.handled`, `wait` |
 | `build.start` | user clicked **开始实现** under manual start | confirm `build.started: true` via `show`, then begin |
 | `task.veto` | user rejected a task's `not-applicable` in **5. Build** | write that task's failing test first, then continue |
 | `review.decide` | user's decision on the latest review: `action`, `findingIds` | `rework`: append tasks and `stage: "build"`; `pass`: record decision and `stage: "done"` |

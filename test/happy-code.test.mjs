@@ -52,7 +52,7 @@ test("左栏：新建的需求成为当前需求，停在 Grilling 阶段", asyn
   );
 });
 
-test("七阶段工作台：Grilling 逐轮作答与采纳推荐、共识后生成 PRD；PRD、Design、Spec 批准；Plan 的文档与任务清单；Build 的顺序与否决；Review 的五维度报告、返工与通过即完成", async (t) => {
+test("七阶段工作台：Grilling 逐轮作答与采纳推荐、共识后生成 PRD；Design 访谈确认后才生成技术设计；PRD、Design、Spec 批准；Plan 的文档与任务清单；Build 的顺序与否决；Review 的五维度报告、返工与通过即完成", async (t) => {
   const ui = await startBrowser(t, "happy-code-ui-");
   const { cwd, page, pageErrors, startWait, expectPageEvent, tabSelected } = ui;
   try {
@@ -207,14 +207,41 @@ test("七阶段工作台：Grilling 逐轮作答与采纳推荐、共识后生�
     assert.equal(approvedPrd.stage, "prd");
     assert.deepEqual(ui.dialogs, []);
 
-    // 2. Design：技术设计
+    // 2. Design：先基于 PRD 做 Design 访谈（同一套卡片，问题接着第一棵树编号），确认后才生成技术设计
     await runPatch(cwd, {
-      agent: { status: "waiting", handled: approvedPrd.seq },
-      requirements: [{ id: "req-1", stage: "design", design: "## 技术栈\n- Node.js 22\n\n## 测试缝\n- **打卡** `checkin(habit)`：测打卡结果；测不到提醒。运行：`node --test test/checkin.test.mjs`" }],
+      agent: { status: "waiting", handled: approvedPrd.seq, message: "Design 访谈第一轮问题已提出" },
+      requirements: [{ id: "req-1", stage: "design", questions: [
+        { id: "q3", scope: "design", round: 1, title: "测试缝只选 checkin(habit)，可以吗？", deps: ["q1"], rec: { text: "只选打卡", why: "最高的可观察边界。" } },
+      ] }],
     });
     await tabSelected("design");
+    assert.equal(await page.locator("#panel-grill").isVisible(), true);
+    assert.match(await page.locator("#grill-progress").textContent(), /Design 访谈进度：第 1 轮 · 已答 0 \/ 共 1 题/);
+    await page.click('[data-q-accept="q3"]');
+    const designRound = await expectPageEvent("#grill-send", () => page.click("#grill-send"));
+    assert.deepEqual({ kind: designRound.kind, stage: designRound.stage, answers: designRound.answers }, { kind: "grill.send", stage: "design", answers: [{ id: "q3", accept: true }] });
+    // 没有这一次确认，服务端不让写 Design
+    await assert.rejects(
+      runPatch(cwd, { requirements: [{ id: "req-1", design: "## 技术栈" }] }),
+      /waiting for the user to confirm the design interview/,
+    );
+    // 设计树走完后 Agent 置 designReady，页面才亮出「确认共识，生成 Design」
+    await runPatch(cwd, {
+      agent: { status: "waiting", message: "设计树已走完，请确认共识", handled: designRound.seq },
+      requirements: [{ id: "req-1", designReady: true, questions: [{ id: "q3", status: "answered", answer: { accept: true } }] }],
+    });
+    await page.waitForFunction(() => document.querySelector("#grill-finish")?.textContent === "确认共识，生成 Design", null, { timeout: 8000 });
+    const designConfirmed = await expectPageEvent("#grill-finish", () => page.click("#grill-finish"));
+    assert.deepEqual({ kind: designConfirmed.kind, stage: designConfirmed.stage }, { kind: "grill.finish", stage: "design" });
+    // 确认之后 Design 才生成：标签页从访谈切回文档，访谈记录折叠在文档上方
+    await runPatch(cwd, {
+      agent: { status: "waiting", handled: designConfirmed.seq, message: "Design 已写好，请审阅" },
+      requirements: [{ id: "req-1", design: "## 技术栈\n- Node.js 22\n\n## 测试缝\n- **打卡** `checkin(habit)`：测打卡结果；测不到提醒。运行：`node --test test/checkin.test.mjs`" }],
+    });
+    await page.locator("#panel-doc").waitFor({ state: "visible", timeout: 8000 });
     assert.equal(await page.locator("#doc-approve").textContent(), "批准 Design 并进入 Spec");
     assert.equal(await page.locator("#doc-preview li").count(), 2);
+    assert.match(await page.locator("#design-interview-record summary").textContent(), /生成前的 Design 访谈（1 题 · 1 轮）/);
     const approvedDesign = await expectPageEvent("#doc-approve", () => page.click("#doc-approve"));
     assert.equal(approvedDesign.stage, "design");
 

@@ -41,7 +41,7 @@ const TASK_TEXTS = ["detail", "note", "seam", "tddReason"];
  * @typedef {"main" | "subagent"} Executor
  * @typedef {"auto" | "manual"} StartMode
  * @typedef {{executor: Executor, start: StartMode}} Settings
- * @typedef {{id: string, round?: number, title: string, body?: string, options?: {k: string, text: string}[], rec?: {option?: string, text?: string, why?: string}, deps?: string[], status?: "open" | "answered", answer?: {option?: string, text?: string, accept?: boolean}}} GrillQuestion
+ * @typedef {{id: string, scope?: "design", round?: number, title: string, body?: string, options?: {k: string, text: string}[], rec?: {option?: string, text?: string, why?: string}, deps?: string[], status?: "open" | "answered", answer?: {option?: string, text?: string, accept?: boolean}}} GrillQuestion
  * @typedef {"XS" | "S" | "M" | "L"} TaskSize
  * @typedef {{id: string, title: string, status: "todo" | "doing" | "done", detail?: string, acceptance?: string[], verify?: string[], files?: string[], size?: TaskSize, note?: string, seam?: string, dependsOn?: string[], tdd?: "red" | "green" | "not-applicable", tddReason?: string, by?: Executor, redo?: boolean, isolated?: boolean, worktree?: {branch: string, base: string}}} TaskItem
  * @typedef {{command: string, passed: number, failed: number, at: string}} SuiteResult
@@ -52,7 +52,7 @@ const TASK_TEXTS = ["detail", "note", "seam", "tddReason"];
  * @typedef {{id: string, at: string, reviewer: "main" | "subagent", fixedPoint?: string, verdict?: "APPROVE" | "REQUEST CHANGES", overview: string, findings: ReviewFinding[], wellDone: string[], verification?: Verification, decision?: {action: "rework" | "pass", findingIds: string[], at: string}}} ReviewReport
  * @typedef {{stance: "agree" | "disputed", text: string}} AgentNote
  * @typedef {{id?: string, who: "user" | "agent", stage?: string, action?: string, text: string, at?: string}} ThreadItem
- * @typedef {{id: string, title: string, stage: string, grillReady?: boolean, questions: GrillQuestion[], prd: string, design: string, spec: string, plan: string, tasks: TaskItem[], suite?: SuiteResult, reviews: ReviewReport[], build?: {started: boolean, enteredAfter: number}, thread: ThreadItem[], updatedAt: string}} RequirementItem
+ * @typedef {{id: string, title: string, stage: string, grillReady?: boolean, designReady?: boolean, questions: GrillQuestion[], prd: string, design: string, spec: string, plan: string, tasks: TaskItem[], suite?: SuiteResult, reviews: ReviewReport[], build?: {started: boolean, enteredAfter: number}, thread: ThreadItem[], updatedAt: string}} RequirementItem
  * @typedef {{project: string, agent: {status: "idle" | "working" | "waiting", message: string, handled: number, since: string}, activeId: string | null, requirements: RequirementItem[], settings: Settings}} State
  */
 
@@ -349,6 +349,7 @@ function applyPatch(state, patch, events = [], at) {
           title: item.title.trim(),
           stage: item.stage || "grill",
           grillReady: Boolean(item.grillReady),
+          designReady: Boolean(item.designReady),
           questions,
           prd: typeof item.prd === "string" ? item.prd : "",
           design: typeof item.design === "string" ? item.design : "",
@@ -378,6 +379,7 @@ function applyPatch(state, patch, events = [], at) {
           ...(item.title !== undefined ? { title: String(item.title).trim() } : {}),
           ...(item.stage !== undefined ? { stage: item.stage } : {}),
           ...(item.grillReady !== undefined ? { grillReady: Boolean(item.grillReady) } : {}),
+          ...(item.designReady !== undefined ? { designReady: Boolean(item.designReady) } : {}),
           questions,
           ...(item.prd !== undefined ? { prd: String(item.prd) } : {}),
           ...(item.design !== undefined ? { design: String(item.design) } : {}),
@@ -394,6 +396,7 @@ function applyPatch(state, patch, events = [], at) {
           updated.build = { started: false, ...cur.build, enteredAfter: eventCount };
         }
         assertBuildAllowed(/** @type {RequirementItem} */ (updated));
+        assertDesignInterviewed(cur, /** @type {RequirementItem} */ (updated), events);
         next.requirements[idx] = /** @type {RequirementItem} */ (updated);
       }
     }
@@ -408,6 +411,8 @@ function applyPatch(state, patch, events = [], at) {
 /**
  * Questions merge by id: an entry with a known id changes what it names, an unknown one is appended.
  * A question names the questions its answer depends on, and those must exist, as a task's must.
+ * A question of the design interview says so in `scope`; anything else there would take it out of
+ * both interviews' panels, so it refuses the patch.
  * @param {GrillQuestion[]} current @param {any} incoming @returns {GrillQuestion[]}
  */
 function assertQuestionsValid(current, incoming) {
@@ -425,8 +430,28 @@ function assertQuestionsValid(current, incoming) {
     if (!Array.isArray(deps) || deps.some((dep) => typeof dep !== "string" || !ids.has(dep))) {
       throw new Error(`Question ${question.id}: deps must list ids of questions in this requirement`);
     }
+    if (question.scope !== undefined && question.scope !== "design") {
+      throw new Error(`Question ${question.id}: scope must be "design"`);
+    }
   }
   return questions;
+}
+
+/** Whether a requirement has a Design document yet. @param {RequirementItem} req */
+const hasDesign = (req) => Boolean(typeof req.design === "string" && req.design.trim());
+
+/**
+ * The Design is written once the user has confirmed the design interview: the first document a
+ * requirement gets needs the page's `grill.finish` for that interview. The confirmation of the
+ * first interview, the one before the PRD, does not count. A design that is rewritten afterwards
+ * is not held back, nor is a requirement that was created with one.
+ * @param {RequirementItem} cur @param {RequirementItem} next @param {any[]} events */
+function assertDesignInterviewed(cur, next, events) {
+  if (hasDesign(cur) || !hasDesign(next)) return;
+  const confirmed = events.some((e) => e && e.kind === "grill.finish" && e.stage === "design" && e.id === next.id);
+  if (!confirmed) {
+    throw new Error(`Requirement ${next.id} is waiting for the user to confirm the design interview: ask the design tree's questions in rounds and wait for 确认共识，生成 Design before writing the design document`);
+  }
 }
 
 /**
