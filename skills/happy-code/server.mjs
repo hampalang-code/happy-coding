@@ -11,12 +11,14 @@ import { fileURLToPath } from "node:url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const htmlPath = join(__dirname, "index.html");
 
-/** The pipeline a requirement walks: Grilling → PRD → Design → Spec → Plan → Implement → Review. */
-const STAGES = ["grill", "prd", "design", "spec", "plan", "implement", "review", "done"];
+/** The pipeline a requirement walks: Grilling → PRD → Design → Spec → Plan → Build → Review. */
+const STAGES = ["grill", "prd", "design", "spec", "plan", "build", "review", "done"];
 /** Who may do a task: the main agent, or a subagent it dispatches. */
 const EXECUTORS = ["main", "subagent"];
-/** How Implement begins once the Plan is approved: at once, or when the user clicks 开始实现. */
+/** How Build begins once the Plan is approved: at once, or when the user clicks 开始实现. */
 const START_MODES = ["auto", "manual"];
+/** The click on 开始实现: as the page sends it now, and as it sent it while the stage was called Implement. */
+const START_EVENTS = ["build.start", "implement.start"];
 /** Who does a task when nobody chose. */
 const DEFAULT_EXECUTOR = "main";
 const DEFAULT_START = "auto";
@@ -43,12 +45,14 @@ const TASK_TEXTS = ["detail", "note", "seam", "tddReason"];
  * @typedef {"XS" | "S" | "M" | "L"} TaskSize
  * @typedef {{id: string, title: string, status: "todo" | "doing" | "done", detail?: string, acceptance?: string[], verify?: string[], files?: string[], size?: TaskSize, note?: string, seam?: string, dependsOn?: string[], tdd?: "red" | "green" | "not-applicable", tddReason?: string, by?: Executor, redo?: boolean, isolated?: boolean, worktree?: {branch: string, base: string}}} TaskItem
  * @typedef {{command: string, passed: number, failed: number, at: string}} SuiteResult
- * @typedef {{id: string, category?: "violation" | "judgement" | "missing" | "creep" | "wrong", severity: "high" | "medium" | "low", title: string, detail: string, file?: string, taskIds?: string[], agentNote?: AgentNote}} ReviewFinding
- * @typedef {{summary: string, findings: ReviewFinding[]}} ReviewAxis
- * @typedef {{id: string, at: string, reviewer: "main" | "subagent", fixedPoint?: string, standards: ReviewAxis, spec: ReviewAxis, decision?: {action: "rework" | "pass", findingIds: string[], at: string}}} ReviewReport
+ * @typedef {"critical" | "important" | "suggestion"} Severity
+ * @typedef {"correctness" | "readability" | "architecture" | "security" | "performance"} Dimension
+ * @typedef {{id: string, severity: Severity, dimension: Dimension, title: string, detail: string, file?: string, taskIds?: string[], agentNote?: AgentNote}} ReviewFinding
+ * @typedef {{testsReviewed?: boolean, buildVerified?: boolean, securityChecked?: boolean, notes?: string}} Verification
+ * @typedef {{id: string, at: string, reviewer: "main" | "subagent", fixedPoint?: string, verdict?: "APPROVE" | "REQUEST CHANGES", overview: string, findings: ReviewFinding[], wellDone: string[], verification?: Verification, decision?: {action: "rework" | "pass", findingIds: string[], at: string}}} ReviewReport
  * @typedef {{stance: "agree" | "disputed", text: string}} AgentNote
  * @typedef {{id?: string, who: "user" | "agent", stage?: string, action?: string, text: string, at?: string}} ThreadItem
- * @typedef {{id: string, title: string, stage: string, grillReady?: boolean, questions: GrillQuestion[], prd: string, design: string, spec: string, plan: string, tasks: TaskItem[], suite?: SuiteResult, reviews: ReviewReport[], implement?: {started: boolean, enteredAfter: number}, thread: ThreadItem[], updatedAt: string}} RequirementItem
+ * @typedef {{id: string, title: string, stage: string, grillReady?: boolean, questions: GrillQuestion[], prd: string, design: string, spec: string, plan: string, tasks: TaskItem[], suite?: SuiteResult, reviews: ReviewReport[], build?: {started: boolean, enteredAfter: number}, thread: ThreadItem[], updatedAt: string}} RequirementItem
  * @typedef {{project: string, agent: {status: "idle" | "working" | "waiting", message: string, handled: number, since: string}, activeId: string | null, requirements: RequirementItem[], settings: Settings}} State
  */
 
@@ -124,10 +128,10 @@ function pendingEvents(state, events) {
 }
 
 /**
- * Older state files named the PRD `requirement`, gave the task list a stage of its own and ended
- * in a converge loop, checked every document with a checklist, chose an executor per requirement
- * and per task, and wrote a review as one list of findings. Bring each of those up to date.
- * Rewritten in memory; the next write persists it.
+ * Older state files named the PRD `requirement`, gave the task list a stage of its own, ended
+ * in a converge loop and called Build Implement, checked every document with a checklist, chose
+ * an executor per requirement and per task, and wrote a review as one list of findings. Bring
+ * each of those up to date. Rewritten in memory; the next write persists it.
  * @param {State} state @returns {State}
  */
 function migrate(state) {
@@ -138,11 +142,17 @@ function migrate(state) {
     const legacy = /** @type {any} */ (req);
     if (legacy.stage === "requirement") req.stage = "prd";
     if (legacy.stage === "tasks") req.stage = "plan";
+    // Build was called Implement once: the stage and the field that remembers when it was entered.
+    if (legacy.stage === "implement") req.stage = "build";
+    if (legacy.implement) {
+      if (req.build === undefined) req.build = legacy.implement;
+      delete legacy.implement;
+    }
     // The loop that followed Review is gone: its check against the Spec is the Review's Spec axis now.
-    // Converged needs nothing more; anything else starts again at Implement, where Review follows.
+    // Converged needs nothing more; anything else starts again at Build, where Review follows.
     if (legacy.stage === "converge") {
       const last = Array.isArray(legacy.convergeReports) ? legacy.convergeReports.at(-1) : undefined;
-      req.stage = last?.verdict === "Converged" ? "done" : "implement";
+      req.stage = last?.verdict === "Converged" ? "done" : "build";
     }
     if (typeof req.prd !== "string") req.prd = typeof legacy.requirement === "string" ? legacy.requirement : "";
     delete legacy.requirement;
@@ -156,16 +166,9 @@ function migrate(state) {
     req.tasks = Array.isArray(req.tasks) ? req.tasks : [];
     // Who does a task is a setting of the project now, not of the task.
     for (const task of req.tasks) delete /** @type {any} */ (task).assignee;
-    // A report saved before there was a reviewer was the main agent's review of its own work. Before
-    // there were two axes, its one list of findings was made against the Spec.
-    req.reviews = (Array.isArray(req.reviews) ? req.reviews : []).map((report) => {
-      const old = /** @type {any} */ (report);
-      if (!old.reviewer) old.reviewer = "main";
-      if (!Array.isArray(old.findings)) return report;
-      const { findings, ...rest } = old;
-      return /** @type {ReviewReport} */ ({ ...rest, standards: { summary: "", findings: [] }, spec: { summary: typeof rest.summary === "string" ? rest.summary : "", findings } });
-    });
+    req.reviews = (Array.isArray(req.reviews) ? req.reviews : []).map(migrateReport);
     req.thread = Array.isArray(req.thread) ? req.thread : [];
+    for (const item of req.thread) if (item.stage === "implement") item.stage = "build";
   }
   return state;
 }
@@ -253,7 +256,7 @@ function pageEditOf(event, state) {
 function settingChoice(event) {
   if (!event || typeof event !== "object") return {};
   const current = event.kind === "settings.change";
-  const legacy = event.kind === "implement.start" || ((event.kind === "stage.approve" || event.kind === "stage.send") && event.stage === "tasks");
+  const legacy = START_EVENTS.includes(event.kind) || ((event.kind === "stage.approve" || event.kind === "stage.send") && event.stage === "tasks");
   if (!current && !legacy) return {};
   return {
     ...(EXECUTORS.includes(event.executor) ? { executor: /** @type {Executor} */ (event.executor) } : {}),
@@ -267,8 +270,8 @@ function settingChoice(event) {
  *
  * - `settings` are the project's, and every requirement's tasks go by them: the latest executor and
  *   start mode chosen anywhere.
- * - `enteredAfter` on a requirement is the last event there was when it last entered Implement. The
- *   server records it on every entry, so coming back to Implement asks for a fresh start.
+ * - `enteredAfter` on a requirement is the last event there was when it last entered Build. The
+ *   server records it on every entry, so coming back to Build asks for a fresh start.
  * - `started` says whether that entry may run. It does when the start mode in force at the entry was
  *   `auto`, so switching to manual never stops a round that is running; or when the user clicked
  *   开始实现 since the entry; or when they switched to `auto` since, which counts as starting this
@@ -282,11 +285,11 @@ function deriveChoices(state, events) {
   const lastStart = (list) => /** @type {StartMode | undefined} */ (list.map(settingChoice).findLast((choice) => choice.start)?.start);
   const sent = events.filter((e) => e);
   for (const req of state.requirements) {
-    const enteredAfter = req.implement?.enteredAfter ?? 0;
+    const enteredAfter = req.build?.enteredAfter ?? 0;
     const since = sent.filter((e) => e.seq > enteredAfter);
-    req.implement = {
+    req.build = {
       started: (lastStart(sent.filter((e) => e.seq <= enteredAfter)) ?? DEFAULT_START) === "auto"
-        || since.some((e) => (e.kind === "implement.start" && e.id === req.id) || settingChoice(e).start === "auto"),
+        || since.some((e) => (START_EVENTS.includes(e.kind) && e.id === req.id) || settingChoice(e).start === "auto"),
       enteredAfter,
     };
   }
@@ -296,7 +299,7 @@ function deriveChoices(state, events) {
 
 /**
  * @param {State} state @param {Record<string, any>} patch
- * @param {any[]} [events] The events there are when the patch is applied: entering Implement is recorded against them and the user's choices are derived before gating.
+ * @param {any[]} [events] The events there are when the patch is applied: entering Build is recorded against them and the user's choices are derived before gating.
  * @param {string} [at] What counts as now; a folded page edit is stamped with the time it was sent, so reading twice gives the same state.
  * @returns {State} */
 function applyPatch(state, patch, events = [], at) {
@@ -330,8 +333,8 @@ function applyPatch(state, patch, events = [], at) {
       if (item.stage !== undefined && !STAGES.includes(item.stage)) {
         throw new Error(`Requirement ${item.id}: unknown stage "${item.stage}". Stages: ${STAGES.join(", ")}`);
       }
-      if ("implement" in item) {
-        throw new Error(`Requirement ${item.id}: implement is derived by the server from the page's events and cannot be patched`);
+      if ("build" in item) {
+        throw new Error(`Requirement ${item.id}: build is derived by the server from the page's events and cannot be patched`);
       }
       if (idx === -1) {
         if (typeof item.title !== "string" || !item.title.trim()) {
@@ -357,9 +360,9 @@ function applyPatch(state, patch, events = [], at) {
           thread: Array.isArray(item.thread) ? item.thread.map((/** @type {ThreadItem} */ m) => ({ ...m, at: m.at || now })) : [],
           updatedAt: now,
         };
-        // A requirement born in Implement has entered it now.
-        if (created.stage === "implement") created.implement = { started: false, enteredAfter: eventCount };
-        assertImplementAllowed(created);
+        // A requirement born in Build has entered it now.
+        if (created.stage === "build") created.build = { started: false, enteredAfter: eventCount };
+        assertBuildAllowed(created);
         next.requirements.push(created);
         if (!next.activeId) next.activeId = created.id;
       } else {
@@ -386,15 +389,15 @@ function applyPatch(state, patch, events = [], at) {
           thread: [...cur.thread, ...appended],
           updatedAt: now,
         };
-        // Entering Implement is the server's to notice: a manual start counts from here.
-        if (item.stage === "implement" && cur.stage !== "implement") {
-          updated.implement = { started: false, ...cur.implement, enteredAfter: eventCount };
+        // Entering Build is the server's to notice: a manual start counts from here.
+        if (item.stage === "build" && cur.stage !== "build") {
+          updated.build = { started: false, ...cur.build, enteredAfter: eventCount };
         }
-        assertImplementAllowed(/** @type {RequirementItem} */ (updated));
+        assertBuildAllowed(/** @type {RequirementItem} */ (updated));
         next.requirements[idx] = /** @type {RequirementItem} */ (updated);
       }
     }
-    // Derive before checking the manual-start gate so re-entering Implement and starting a task
+    // Derive before checking the manual-start gate so re-entering Build and starting a task
     // in the same patch sees the newly reset `started: false`.
     deriveChoices(next, events);
     for (const req of next.requirements) assertNotWaitingForStart(beforeTasks.get(req.id) || [], req);
@@ -528,23 +531,23 @@ function mergeTasks(current, incoming) {
   return list;
 }
 
-/** Implement needs something to do: the Plan's task list. @param {RequirementItem} req */
-function assertImplementAllowed(req) {
-  if (req.stage !== "implement") return;
-  if (!req.tasks.length) throw new Error("Implement needs at least one task");
+/** Build needs something to do: the Plan's task list. @param {RequirementItem} req */
+function assertBuildAllowed(req) {
+  if (req.stage !== "build") return;
+  if (!req.tasks.length) throw new Error("Build needs at least one task");
 }
 
 /**
  * With a manual start nothing leaves "todo" until the user clicks 开始实现. `started` is derived
- * from the page's own events, so the agent cannot start on its own. Setting the stage to Implement
+ * from the page's own events, so the agent cannot start on its own. Setting the stage to Build
  * is free: that is what makes the page ask.
  * @param {TaskItem[]} beforeTasks @param {RequirementItem} after */
 function assertNotWaitingForStart(beforeTasks, after) {
-  if (after.implement?.started !== false) return;
+  if (after.build?.started !== false) return;
   const was = new Map(beforeTasks.map((task) => [task.id, task.status]));
   const moved = after.tasks.filter((task) => task.status !== "todo" && (!was.has(task.id) || was.get(task.id) === "todo"));
   if (moved.length) {
-    throw new Error(`Requirement ${after.id} is waiting for the user to start Implement: set agent.status to "waiting", say so in agent.message, and wait. ${moved.map((task) => task.id).join(", ")} cannot leave "todo" before implement.start`);
+    throw new Error(`Requirement ${after.id} is waiting for the user to start Build: set agent.status to "waiting", say so in agent.message, and wait. ${moved.map((task) => task.id).join(", ")} cannot leave "todo" before build.start`);
   }
 }
 
@@ -581,53 +584,129 @@ function mergeReviews(current, incoming, now) {
   return list;
 }
 
-/** What a finding of each axis is: a breach of a documented standard, or a smell that is a judgement call; a requirement the Spec asked for that is missing, work it never asked for, or one that looks done and is not. */
-const AXES = {
-  standards: ["violation", "judgement"],
-  spec: ["missing", "creep", "wrong"],
-};
+/** What code-reviewer looks at a change through. */
+const DIMENSIONS = ["correctness", "readability", "architecture", "security", "performance"];
+const DIMENSION_LIST = quotedOr(DIMENSIONS);
+/** How bad a finding is, as code-reviewer sorts them: a critical one must be fixed before the change is merged, an important one should be, a suggestion is there for later. */
+const SEVERITIES = ["critical", "important", "suggestion"];
+const SEVERITY_LIST = quotedOr(SEVERITIES);
+/** What a reviewer concludes about a change. */
+const VERDICTS = ["APPROVE", "REQUEST CHANGES"];
+const VERDICT_LIST = quotedOr(VERDICTS);
 
 /**
- * A review has two axes, and every finding belongs to one of them. The server stamps the report's
- * id and numbers its findings across both axes, Standards first.
+ * A report is code-reviewer's: what the reviewer concludes, an overview of the change, findings
+ * that each say how bad they are and which dimension they are about, what was done well, and
+ * how the reviewer made sure. The server stamps the report's id and numbers its findings.
  * @param {any} entry @param {string} id @param {string} now @returns {ReviewReport} */
 function validateReview(entry, id, now) {
-  if (!Array.isArray(entry.standards?.findings) || !Array.isArray(entry.spec?.findings)) {
-    throw new Error(`Review ${id} needs a standards.findings array and a spec.findings array`);
-  }
+  if (!Array.isArray(entry.findings)) throw new Error(`Review ${id} needs a findings array`);
+  if (!VERDICTS.includes(entry.verdict)) throw new Error(`Review ${id}: verdict must be ${VERDICT_LIST}`);
   const reviewer = reviewerOf(entry, `Review ${id}`);
-  let numbered = 0;
-  /** @param {any} source @param {"standards" | "spec"} name @returns {ReviewAxis} */
-  const axis = (source, name) => {
-    const categories = quotedOr(AXES[name]);
-    const findings = source.findings.map((/** @type {any} */ f, /** @type {number} */ index) => {
-      const where = `Review ${id}: ${name} finding ${index + 1}`;
-      if (!f || typeof f.title !== "string" || !f.title.trim()) throw new Error(`${where} needs a title`);
-      if (!AXES[name].includes(f.category)) throw new Error(`${where} category must be ${categories}`);
-      const severity = f.severity ?? "medium";
-      if (!["high", "medium", "low"].includes(severity)) throw new Error(`${where} severity must be high, medium or low`);
-      numbered += 1;
-      return {
-        id: `${id}-${numbered}`,
-        category: f.category,
-        severity,
-        title: f.title.trim(),
-        detail: typeof f.detail === "string" ? f.detail : "",
-        ...(typeof f.file === "string" && f.file ? { file: f.file } : {}),
-        ...(Array.isArray(f.taskIds) ? { taskIds: f.taskIds.map(String) } : {}),
-        ...agentNoteField(f.agentNote, where),
-      };
-    });
-    return { summary: typeof source.summary === "string" ? source.summary : "", findings };
-  };
+  const findings = entry.findings.map((/** @type {any} */ f, /** @type {number} */ index) => {
+    const where = `Review ${id}: finding ${index + 1}`;
+    if (!f || typeof f.title !== "string" || !f.title.trim()) throw new Error(`${where} needs a title`);
+    if (!SEVERITIES.includes(f.severity)) throw new Error(`${where} severity must be ${SEVERITY_LIST}`);
+    if (!DIMENSIONS.includes(f.dimension)) throw new Error(`${where} dimension must be ${DIMENSION_LIST}`);
+    return {
+      id: `${id}-${index + 1}`,
+      severity: f.severity,
+      dimension: f.dimension,
+      title: f.title.trim(),
+      detail: typeof f.detail === "string" ? f.detail : "",
+      ...(typeof f.file === "string" && f.file ? { file: f.file } : {}),
+      ...(Array.isArray(f.taskIds) ? { taskIds: f.taskIds.map(String) } : {}),
+      ...agentNoteField(f.agentNote, where),
+    };
+  });
+  // code-reviewer's rule 4: don't approve code with Critical issues.
+  if (entry.verdict === "APPROVE" && findings.some((/** @type {ReviewFinding} */ f) => f.severity === "critical")) {
+    throw new Error(`Review ${id}: a report with a critical finding cannot be APPROVE; the verdict must be "REQUEST CHANGES"`);
+  }
   return {
     id,
     at: now,
     reviewer,
     ...(typeof entry.fixedPoint === "string" && entry.fixedPoint ? { fixedPoint: entry.fixedPoint } : {}),
-    standards: axis(entry.standards, "standards"),
-    spec: axis(entry.spec, "spec"),
+    verdict: entry.verdict,
+    overview: typeof entry.overview === "string" ? entry.overview : "",
+    findings,
+    wellDone: wellDoneField(entry.wellDone, `Review ${id}`),
+    ...verificationField(entry.verification, `Review ${id}`),
   };
+}
+
+/**
+ * What was done well, as code-reviewer's rule 5 asks the reviewer to name. A report that names
+ * nothing is kept as it is.
+ * @param {any} value @param {string} where @returns {string[]} */
+function wellDoneField(value, where) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.some((/** @type {any} */ line) => typeof line !== "string")) {
+    throw new Error(`${where}: wellDone must be a list of lines`);
+  }
+  return value;
+}
+
+/**
+ * How the reviewer made sure, as code-reviewer's Verification Story tells it. A report that says
+ * nothing is kept as it is; a flag it does give is true or false.
+ * @param {any} value @param {string} where @returns {{verification?: Verification}} */
+function verificationField(value, where) {
+  if (value === undefined) return {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${where}: verification must be an object`);
+  /** @type {any} */
+  const verification = {};
+  for (const flag of ["testsReviewed", "buildVerified", "securityChecked"]) {
+    if (value[flag] === undefined) continue;
+    if (typeof value[flag] !== "boolean") throw new Error(`${where}: verification.${flag} must be true or false`);
+    verification[flag] = value[flag];
+  }
+  if (value.notes !== undefined && typeof value.notes !== "string") throw new Error(`${where}: verification.notes must be text`);
+  return { verification: { ...verification, ...(typeof value.notes === "string" ? { notes: value.notes } : {}) } };
+}
+
+/**
+ * Where a finding of the two-axis review belongs. Its Standards axis reported a breach of a
+ * documented standard, or a smell that was a judgement call; its Spec axis, and the one list
+ * before it, were about whether the code does what the Spec asked.
+ * @type {Record<string, Dimension>} */
+const OLD_DIMENSIONS = { violation: "readability", judgement: "architecture" };
+/** @type {Record<string, Severity>} */
+const OLD_SEVERITIES = { high: "critical", medium: "important", low: "suggestion" };
+
+/**
+ * A report as an older version saved it: one list of findings, made against the Spec; later two
+ * axes, Standards and Spec. Both become one list again, each finding on the dimension it was
+ * about and at code-reviewer's level. No verdict was given at the time, so there is none, and
+ * nothing was said about what was done well or how the reviewer made sure.
+ * @param {any} old @returns {ReviewReport} */
+function migrateReport(old) {
+  if (!old.reviewer) old.reviewer = "main";
+  // A report on the five dimensions carries its verdict.
+  if (Array.isArray(old.findings) && typeof old.verdict === "string") return old;
+  const standards = Array.isArray(old.standards?.findings) ? old.standards.findings : [];
+  const spec = Array.isArray(old.spec?.findings) ? old.spec.findings : Array.isArray(old.findings) ? old.findings : [];
+  const { findings, standards: _standards, spec: _spec, summary, ...rest } = old;
+  /** @param {unknown} text */
+  const said = (text) => (typeof text === "string" && text.trim() ? text.trim() : "");
+  // Each summary keeps the name of the axis it summed up.
+  const specSummary = said(old.spec ? old.spec.summary : summary);
+  const overview = [
+    said(old.standards?.summary) ? `Standards：${said(old.standards?.summary)}` : "",
+    specSummary ? `${old.spec ? "Spec：" : ""}${specSummary}` : "",
+  ].filter(Boolean).join("\n");
+  /** @param {any[]} list @param {(category: string | undefined) => Dimension} dimensionOf */
+  const moved = (list, dimensionOf) => list.map((/** @type {any} */ f) => {
+    const { category, ...finding } = f;
+    return { ...finding, severity: OLD_SEVERITIES[f.severity] ?? "important", dimension: dimensionOf(category) };
+  });
+  return /** @type {ReviewReport} */ ({
+    ...rest,
+    overview,
+    findings: [...moved(standards, (category) => (category ? OLD_DIMENSIONS[category] : undefined) ?? "readability"), ...moved(spec, () => "correctness")],
+    wellDone: [],
+  });
 }
 
 /**
@@ -691,7 +770,7 @@ function eventText(event) {
   }
   // Keep in sync with STAGE_NAME and the approve handlers in index.html.
   if (event.kind === "stage.approve") return `已批准「${STAGE_NAME[event.stage] || event.stage || ""}」`;
-  if (event.kind === "implement.start") return "开始实现";
+  if (START_EVENTS.includes(event.kind)) return "开始实现";
   if (Array.isArray(event.tasks)) return "已同步任务调整";
   if (event.kind === "review.decide") return event.action === "pass" ? "审查结论：通过，完成" : `审查结论：要改（${Array.isArray(event.findingIds) ? event.findingIds.length : 0} 条发现）`;
   return "已提交编辑";
@@ -701,7 +780,7 @@ function eventText(event) {
 /** @type {Record<string, string>} */
 const STAGE_NAME = {
   grill: "Grilling", prd: "PRD", design: "Design", spec: "Spec", plan: "Plan",
-  implement: "Implement", review: "Review", tasks: "Task", converge: "Converge",
+  implement: "Build", build: "Build", review: "Review", tasks: "Task", converge: "Converge",
 };
 
 /** @param {string} dataDir @param {number} port */
@@ -965,11 +1044,11 @@ async function dispatch(dataDir, reqId, taskId) {
   const state = await readState(dataDir);
   const req = requirementOf(state, reqId);
   const task = taskOf(req, taskId);
-  if (req.stage !== "implement") throw new CommandError(`Requirement ${reqId} is not in the implement stage (it is at "${req.stage}")`);
+  if (req.stage !== "build") throw new CommandError(`Requirement ${reqId} is not in the build stage (it is at "${req.stage}")`);
   if (task.status !== "todo") throw new CommandError(`Task ${taskId} is not todo (it is "${task.status}")`);
   if (state.settings.executor !== "subagent") throw new CommandError(`Task ${taskId} is the main agent's under the project's executor; dispatch is for subagent tasks`);
-  if (!req.implement?.started) {
-    throw new CommandError(`Task ${taskId} cannot be dispatched: requirement ${reqId} is waiting for the user to start Implement`);
+  if (!req.build?.started) {
+    throw new CommandError(`Task ${taskId} cannot be dispatched: requirement ${reqId} is waiting for the user to start Build`);
   }
   const waiting = (task.dependsOn || []).filter((dep) => req.tasks.find((t) => t.id === dep)?.status !== "done");
   if (waiting.length) throw new CommandError(`Task ${taskId} waits for ${waiting.join(", ")} to be done`);
@@ -1206,7 +1285,7 @@ try {
     const [state, events] = await Promise.all([readState(dataDir), readEvents(dataDir)]);
     const req = projectThread(state, events).requirements.find((r) => r.id === args[0]);
     if (!req) throw new Error(`No requirement ${args[0] || "(give an id)"}`);
-    // The project's settings ride along: who does the next task, and whether Implement waits for the user.
+    // The project's settings ride along: who does the next task, and whether Build waits for the user.
     console.log(JSON.stringify({ ...req, settings: state.settings }, null, 2));
   } else if (cmd === "dispatch") {
     // Held for the whole command: the worktree and the state that names it appear together or not at all.

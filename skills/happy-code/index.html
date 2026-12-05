@@ -105,33 +105,41 @@
     /* In the Plan the editor shares the pane with the task list below it */
     #panel-doc[data-doc="plan"] .doc-editor { height: auto; min-height: 320px; }
 
-    /* Implement: execution order */
-    .impl-row { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); margin-bottom: 8px; display: flex; flex-direction: column; gap: 4px; }
-    .impl-row.done { opacity: 0.7; }
-    .impl-row.current { border-color: var(--accent); background: var(--accent-soft); }
-    .impl-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .impl-order { color: var(--muted); font-variant-numeric: tabular-nums; }
-    .impl-meta { font-size: 12px; color: var(--muted); }
+    /* Build: execution order */
+    .build-row { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); margin-bottom: 8px; display: flex; flex-direction: column; gap: 4px; }
+    .build-row.done { opacity: 0.7; }
+    .build-row.current { border-color: var(--accent); background: var(--accent-soft); }
+    .build-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .build-order { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .build-meta { font-size: 12px; color: var(--muted); }
     .now-badge { padding: 1px 8px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 600; }
 
-    /* Review reports: one card per report, one section per axis */
+    /* Review reports: one card per report, one section per level of severity */
     .report { padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); margin-bottom: 12px; }
     .report-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
     .report-base { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-    .axis { margin-top: 10px; }
-    .axis-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
-    .axis h4 { margin: 0; font-size: 13px; }
-    .axis-stat { font-size: 12px; color: var(--muted); }
-    .axis-summary, .finding-detail { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
+    /* What the reviewer concluded: an approval, a request for changes, or nothing because the report is older than verdicts */
+    .verdict { padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; font-weight: 600; flex: 0 0 auto; }
+    .verdict[data-verdict="APPROVE"] { border-color: var(--ok); color: var(--ok); }
+    .verdict[data-verdict="REQUEST CHANGES"] { border-color: var(--danger); color: var(--danger); }
+    .verdict[data-verdict="none"] { border-style: dashed; color: var(--muted); font-weight: 400; }
+    :root[data-theme="light"] .verdict[data-verdict="APPROVE"] { color: #047857; }
+    .report-overview { margin: 0 0 4px; font-size: 13px; }
+    .level { margin-top: 10px; }
+    .level h4, .report-part h4 { margin: 0 0 6px; font-size: 13px; }
+    .level .empty { padding: 2px 2px 4px; text-align: left; }
+    .finding-detail { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
     .finding-note { flex: 1 1 100%; margin: 0 0 6px; padding: 6px 10px; border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; background: var(--accent-soft); color: var(--fg); font-size: 13px; }
     .finding { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); margin-bottom: 6px; display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; font-size: 13px; }
     .finding input[type="checkbox"] { width: 16px; height: 16px; margin-top: 3px; flex: 0 0 auto; }
-    .severity { padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; flex: 0 0 auto; }
-    .severity.sev-high { border-color: var(--danger); color: var(--danger); }
-    .severity.sev-medium { border-color: var(--warn); color: var(--warn); }
-    .severity.sev-low { color: var(--muted); }
-    .category { padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); font-size: 12px; flex: 0 0 auto; }
+    /* Which of the five dimensions a finding is about */
+    .dimension { padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); font-size: 12px; flex: 0 0 auto; }
     .finding-file { font-family: "Cascadia Code", "JetBrains Mono", monospace; font-size: 12px; color: var(--muted); flex: 0 1 auto; overflow-wrap: anywhere; }
+    /* What was done well, and how the reviewer made sure: a few lines each, shown when the report says something */
+    .report-part { margin-top: 10px; font-size: 13px; }
+    .report-part ul { margin: 0; padding-left: 20px; }
+    .report-part li { margin: 0 0 4px; color: var(--muted); }
+    .report-part.well-done li { color: var(--fg); }
 
     .grill-list { display: flex; flex-direction: column; gap: 12px; }
     .q-card { padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); display: flex; flex-direction: column; gap: 10px; }
@@ -241,7 +249,7 @@
           <button class="tab" type="button" role="tab" data-tab="design" aria-selected="false">2. Design</button>
           <button class="tab" type="button" role="tab" data-tab="spec" aria-selected="false">3. Spec</button>
           <button class="tab" type="button" role="tab" data-tab="plan" aria-selected="false">4. Plan</button>
-          <button class="tab" type="button" role="tab" data-tab="implement" aria-selected="false">5. Implement</button>
+          <button class="tab" type="button" role="tab" data-tab="build" aria-selected="false">5. Build</button>
           <button class="tab" type="button" role="tab" data-tab="review" aria-selected="false">6. Review</button>
         </div>
         <div class="empty" id="center-empty">在左侧新建或选择一条需求开始协作。</div>
@@ -291,36 +299,36 @@
           </div>
         </div>
 
-        <!-- 5. Implement: manual start banner + execution order -->
-        <div class="tab-panel" id="panel-implement" hidden>
+        <!-- 5. Build: manual start banner + execution order -->
+        <div class="tab-panel" id="panel-build" hidden>
           <div class="panel-bar">
-            <span id="implement-progress">执行进度：0 / 0</span>
-            <span class="panel-hint" id="implement-parallel" hidden></span>
-            <span class="panel-hint" id="implement-suite">完整测试：尚未运行</span>
+            <span id="build-progress">执行进度：0 / 0</span>
+            <span class="panel-hint" id="build-parallel" hidden></span>
+            <span class="panel-hint" id="build-suite">完整测试：尚未运行</span>
           </div>
-          <div class="pane-body" id="implement-body">
-            <!-- Manual start: shown until the user clicks, and again on every re-entry into Implement -->
-            <div class="wait-banner" id="implement-wait" hidden>
+          <div class="pane-body" id="build-body">
+            <!-- Manual start: shown until the user clicks, and again on every re-entry into Build -->
+            <div class="wait-banner" id="build-wait" hidden>
               <div class="wait-text">
                 <strong>等你开始</strong>
                 <span>实现启动设为手动。点「开始实现」后 Agent 才会动手；开始前仍可在 4. Plan 里调整任务。</span>
               </div>
-              <button class="btn primary" id="implement-begin" type="button">开始实现</button>
+              <button class="btn primary" id="build-begin" type="button">开始实现</button>
             </div>
             <section aria-label="执行顺序">
               <h3 class="check-head">执行顺序（按依赖排列）</h3>
-              <div id="implement-list"></div>
+              <div id="build-list"></div>
             </section>
           </div>
           <div class="composer">
-            <textarea id="implement-reply" rows="2" placeholder="给正在执行的 Agent 留言或补充要求…"></textarea>
+            <textarea id="build-reply" rows="2" placeholder="给正在执行的 Agent 留言或补充要求…"></textarea>
             <div class="composer-actions">
-              <button class="btn" id="implement-send" type="button">发送给 Agent</button>
+              <button class="btn" id="build-send" type="button">发送给 Agent</button>
             </div>
           </div>
         </div>
 
-        <!-- 6. Review: Standards and Spec side by side, and your decision -->
+        <!-- 6. Review: the reviewer's report by level of severity, and your decision -->
         <div class="tab-panel" id="panel-review" hidden>
           <div class="panel-bar">
             <span>审查报告</span>
@@ -355,24 +363,24 @@
   <div class="toast" id="toast" hidden></div>
 
   <script>
-    // The pipeline: Grilling → PRD → Design → Spec → Plan → Implement → Review.
-    const STAGES = ["grill", "prd", "design", "spec", "plan", "implement", "review"];
+    // The pipeline: Grilling → PRD → Design → Spec → Plan → Build → Review.
+    const STAGES = ["grill", "prd", "design", "spec", "plan", "build", "review"];
     const STAGE_LABEL = {
       grill: "0. Grilling", prd: "1. PRD", design: "2. Design", spec: "3. Spec", plan: "4. Plan",
-      implement: "5. Implement", review: "6. Review", done: "已完成",
+      build: "5. Build", review: "6. Review", done: "已完成",
     };
     // The four documents. PRD says what and for whom; Design is the engineering; Spec is to-spec; Plan breaks it into tasks.
     const DOCS = {
       prd: { bar: "1. PRD · 需求文档", hint: "背景与痛点、目标用户与场景、目标与成功指标、详细功能需求、业务规则、非功能需求、范围与假设", approve: "批准 PRD 并进入 Design" },
       design: { bar: "2. Design · 技术设计", hint: "技术栈、架构、结构、数据模型、API、组件树、测试缝", approve: "批准 Design 并进入 Spec" },
       spec: { bar: "3. Spec · 规格", hint: "Problem Statement、Solution、User Stories、Implementation Decisions、Testing Decisions、Out of Scope、Further Notes", approve: "批准 Spec 并进入 Plan" },
-      plan: { bar: "4. Plan · 实现计划", hint: "概览、阶段与检查点、风险与应对、待决问题；下方是拆出的任务清单", approve: "批准 Plan 并进入 Implement" },
+      plan: { bar: "4. Plan · 实现计划", hint: "概览、阶段与检查点、风险与应对、待决问题；下方是拆出的任务清单", approve: "批准 Plan 并进入 Build" },
     };
     // Keep in sync with the limit SKILL.md gives the agent.
     const PARALLEL_LIMIT = 3;
     // Same wording as eventText() in server.mjs, which later replaces the page's local message.
     const STAGE_NAME = {
-      grill: "Grilling", prd: "PRD", design: "Design", spec: "Spec", plan: "Plan", implement: "Implement", review: "Review",
+      grill: "Grilling", prd: "PRD", design: "Design", spec: "Spec", plan: "Plan", implement: "Build", build: "Build", review: "Review",
     };
     const EXECUTOR_LABEL = { main: "主 agent", subagent: "subagent" };
     const DEFAULT_EXECUTOR = "main";
@@ -630,7 +638,7 @@
       $("center-empty").hidden = Boolean(req);
       $("panel-grill").hidden = !req || state.activeTab !== "grill";
       $("panel-doc").hidden = !isDocTab;
-      $("panel-implement").hidden = !req || state.activeTab !== "implement";
+      $("panel-build").hidden = !req || state.activeTab !== "build";
       $("panel-review").hidden = !req || state.activeTab !== "review";
       $("detail-title").textContent = req ? req.title : "请选择或新建一条需求";
       $("detail-stage").textContent = req ? `当前阶段：${STAGE_LABEL[req.stage] || req.stage}` : "";
@@ -658,8 +666,8 @@
           $("tasks-progress").textContent = `任务清单（${state.localTasks.length} 项）`;
           renderTasks();
         }
-      } else if (state.activeTab === "implement") {
-        renderImplement(req);
+      } else if (state.activeTab === "build") {
+        renderBuild(req);
       } else if (state.activeTab === "review") {
         renderReview(req);
       }
@@ -973,7 +981,7 @@
       };
     }
 
-    // ---- 5. Implement ----
+    // ---- 5. Build ----
 
     // Tasks in the order they can run: each one after everything it depends on.
     function topoOrder(tasks) {
@@ -997,24 +1005,24 @@
       return `subagent · 实现中${task.isolated === false ? "（未隔离）" : "（独立 worktree）"}`;
     }
 
-    function renderImplement(req) {
-      const body = $("implement-body");
+    function renderBuild(req) {
+      const body = $("build-body");
       if (deferRender(body)) return;
       const tasks = req.tasks || [];
       const doneCount = tasks.filter((t) => t.status === "done").length;
-      $("implement-progress").textContent = `执行进度：已完成 ${doneCount} / 共 ${tasks.length} 项`;
+      $("build-progress").textContent = `执行进度：已完成 ${doneCount} / 共 ${tasks.length} 项`;
       const suite = req.suite;
-      $("implement-suite").textContent = suite
+      $("build-suite").textContent = suite
         ? `完整测试（${suite.command}）：${suite.passed} 通过 / ${suite.failed} 失败`
         : "完整测试：尚未运行";
       // Manual and not started yet: nothing moves until the user clicks 开始实现 (or switches the global setting back to auto).
-      $("implement-wait").hidden = !(req.stage === "implement" && req.implement?.started === false);
+      $("build-wait").hidden = !(req.stage === "build" && req.build?.started === false);
       // How many subagents are at work, against the most there may be at once.
       const parallel = tasks.filter((t) => t.status === "doing" && t.by === "subagent").length;
-      $("implement-parallel").hidden = parallel === 0;
-      $("implement-parallel").textContent = `并行 ${parallel} / ${PARALLEL_LIMIT}`;
+      $("build-parallel").hidden = parallel === 0;
+      $("build-parallel").textContent = `并行 ${parallel} / ${PARALLEL_LIMIT}`;
 
-      const list = $("implement-list");
+      const list = $("build-list");
       list.replaceChildren();
       if (!tasks.length) {
         list.append(el("div", "empty", "还没有任务。"));
@@ -1030,10 +1038,10 @@
       ordered.forEach((task, index) => {
         const isDone = task.status === "done";
         const waiting = (task.dependsOn || []).filter((dep) => !done.has(dep));
-        const row = el("div", "impl-row" + (isDone ? " done" : "") + (current.includes(task) ? " current" : ""));
-        row.dataset.implTask = task.id;
-        const title = el("div", "impl-title");
-        title.append(el("span", "impl-order", `${index + 1}.`), el("strong", "", `${task.id} ${task.title}`));
+        const row = el("div", "build-row" + (isDone ? " done" : "") + (current.includes(task) ? " current" : ""));
+        row.dataset.buildTask = task.id;
+        const title = el("div", "build-title");
+        title.append(el("span", "build-order", `${index + 1}.`), el("strong", "", `${task.id} ${task.title}`));
         if (task.size) title.append(el("span", "req-stage", task.size));
         title.append(el("span", "req-stage", task.status === "doing" ? whoIsOn(task) : task.status === "done" ? "已完成" : "待办"));
         // Who finished a task, and whether it is a redo, stay visible after the fact.
@@ -1048,8 +1056,8 @@
           veto.dataset.vetoTask = task.id;
           veto.addEventListener("click", async () => {
             const text = `否决「不适用」：${task.title}（${task.id}）请按 TDD 先写测试`;
-            if (!(await post({ kind: "task.veto", id: req.id, stage: "implement", taskId: task.id, text }))) return;
-            noteUserMessage(req, "implement", "veto", text);
+            if (!(await post({ kind: "task.veto", id: req.id, stage: "build", taskId: task.id, text }))) return;
+            noteUserMessage(req, "build", "veto", text);
             render();
             showToast("已否决，Agent 会先补测试");
           });
@@ -1061,42 +1069,66 @@
         if (waiting.length) meta.push(`等待：${waiting.join("、")}`);
         if (task.seam) meta.push(`测试缝：${task.seam}`);
         if (task.note) meta.push(`说明：${task.note}`);
-        row.append(el("div", "impl-meta", meta.join(" · ")));
+        row.append(el("div", "build-meta", meta.join(" · ")));
         list.append(row);
       });
     }
 
-    async function sendImplement() {
+    async function sendBuild() {
       const req = currentReq();
       if (!req) return showToast("请先选择一条需求");
-      const text = $("implement-reply").value.trim();
+      const text = $("build-reply").value.trim();
       if (!text) return showToast("请先填写要发给 Agent 的内容");
-      if (!(await post({ kind: "stage.send", id: req.id, stage: "implement", text }))) return;
-      noteUserMessage(req, "implement", "feedback", text);
-      $("implement-reply").value = "";
+      if (!(await post({ kind: "stage.send", id: req.id, stage: "build", text }))) return;
+      noteUserMessage(req, "build", "feedback", text);
+      $("build-reply").value = "";
       render();
       showToast("已发送给 Agent");
     }
 
     // ---- 6. Review ----
 
-    const SEVERITY = { high: "高", medium: "中", low: "低" };
-    const SEVERITY_RANK = { high: 3, medium: 2, low: 1 };
+    // code-reviewer's three levels, worst first, as its template lists them.
+    const LEVELS = [["critical", "严重 · Critical"], ["important", "重要 · Important"], ["suggestion", "建议 · Suggestion"]];
+    // The five dimensions code-reviewer looks at a change through.
+    const DIMENSION_LABEL = { correctness: "正确性", readability: "可读性", architecture: "架构", security: "安全", performance: "性能" };
+    const VERDICT_LABEL = { APPROVE: "通过", "REQUEST CHANGES": "要求修改" };
     const STANCE_LABEL = { agree: "同意", disputed: "认为是误报" };
-    const CATEGORY_LABEL = { violation: "违反规范", judgement: "判断建议", missing: "缺失", creep: "范围蔓延", wrong: "实现有误" };
-    // Two axes, always reported apart so one never masks the other: Standards first, then Spec.
-    const AXES = [["standards", "Standards · 规范"], ["spec", "Spec · 规格"]];
-
-    // One-line roll-up for a single axis: count plus its worst finding, never ranked across axes.
-    function axisStat(findings) {
-      if (!findings?.length) return "共 0 条";
-      const worst = findings.reduce((best, item) => ((SEVERITY_RANK[item.severity] || 0) > (SEVERITY_RANK[best.severity] || 0) ? item : best));
-      return `共 ${findings.length} 条 · 最严重：[${SEVERITY[worst.severity] || worst.severity}] ${worst.title}`;
-    }
+    // What the reviewer reports on to tell how it made sure.
+    const CHECKED = [["testsReviewed", "测试已审"], ["buildVerified", "构建已验证"], ["securityChecked", "安全已检查"]];
 
     // Who wrote a report: a subagent that only reports, or the main agent on its own work.
     function reviewerBadge(report) {
       return el("span", "report-reviewer req-stage", `审查者：${report.reviewer === "subagent" ? "subagent" : "主 agent（自审）"}`);
+    }
+
+    // What the reviewer concluded. A report older than verdicts says that it has none.
+    function verdictBadge(report) {
+      const badge = el("span", "verdict", report.verdict ? `结论：${VERDICT_LABEL[report.verdict]}` : "无结论（旧版报告）");
+      badge.dataset.verdict = report.verdict || "none";
+      if (report.verdict) badge.title = `Verdict: ${report.verdict}`;
+      return badge;
+    }
+
+    // A part of the report that is a few lines, one per item. Nothing is shown when it says nothing.
+    function partNode(name, title, lines) {
+      if (!lines.length) return null;
+      const section = el("section", `report-part ${name}`);
+      section.append(el("h4", "", title));
+      const list = el("ul");
+      for (const line of lines) {
+        const item = el("li");
+        item.innerHTML = renderInlineMd(line);
+        list.append(item);
+      }
+      section.append(list);
+      return section;
+    }
+
+    // How the reviewer made sure: one line for the checks it reported on, then what it said about them.
+    function verificationLines(verification) {
+      const checked = CHECKED.filter(([flag]) => verification[flag] !== undefined).map(([flag, label]) => `${label}：${verification[flag] ? "是" : "否"}`).join(" · ");
+      return [checked, verification.notes].filter(Boolean);
     }
 
     // The main agent's verdict on a finding, shown under it and never instead of it.
@@ -1115,7 +1147,7 @@
       $("review-rework").disabled = !canDecide;
       $("review-pass").disabled = !canDecide;
       if (!reports.length) {
-        list.append(el("div", "empty", "实现完成后，Agent 会从 Standards 与 Spec 两个轴审查改动，并在这里提交报告。"));
+        list.append(el("div", "empty", "实现完成后，Agent 会按 code-reviewer 的五个维度审查改动，并在这里提交报告。"));
         return;
       }
       for (const report of reports) {
@@ -1125,20 +1157,25 @@
         const head = el("div", "report-head");
         head.append(el("strong", "", `审查报告 ${report.id}`), reviewerBadge(report));
         if (report.fixedPoint) head.append(el("span", "report-base", `基准点：${report.fixedPoint}`));
+        head.append(verdictBadge(report));
         head.append(el("span", "req-stage", report.decision
           ? (report.decision.action === "pass" ? "你的决定：通过" : "你的决定：要改")
           : open ? "待你决定：勾选认可的发现，或通过并完成" : ""));
         card.append(head);
-        for (const [key, title] of AXES) {
-          const axis = report[key] || { summary: "", findings: [] };
-          const section = el("section", "axis");
-          section.dataset.axis = key;
-          const axisHead = el("div", "axis-head");
-          axisHead.append(el("h4", "", title), el("span", "axis-stat", axisStat(axis.findings)));
-          section.append(axisHead);
-          if (axis.summary) section.append(mdNode("axis-summary", axis.summary));
-          if (!axis.findings?.length) section.append(el("p", "empty", "没有发现问题。"));
-          for (const finding of axis.findings || []) {
+        if (report.overview) {
+          const overview = el("p", "report-overview");
+          overview.innerHTML = `<strong>概述：</strong>${renderInlineMd(report.overview).replace(/\n/g, "<br>")}`;
+          card.append(overview);
+        }
+        const findings = report.findings || [];
+        // Every level has its section, worst first; one without findings says so.
+        for (const [level, title] of LEVELS) {
+          const section = el("section", "level");
+          section.dataset.severity = level;
+          const ofLevel = findings.filter((finding) => finding.severity === level);
+          section.append(el("h4", "", `${title}（${ofLevel.length}）`));
+          if (!ofLevel.length) section.append(el("p", "empty", "无"));
+          for (const finding of ofLevel) {
             const row = el("div", "finding");
             row.dataset.findingId = finding.id;
             if (open) {
@@ -1149,8 +1186,7 @@
               box.title = "勾选表示认可这条发现，它会追加为新任务";
               row.append(box);
             }
-            if (finding.category) row.append(el("span", "category", CATEGORY_LABEL[finding.category] || finding.category));
-            row.append(el("span", `severity sev-${finding.severity}`, SEVERITY[finding.severity] || finding.severity));
+            if (finding.dimension) row.append(el("span", "dimension", DIMENSION_LABEL[finding.dimension] || finding.dimension));
             row.append(el("strong", "", finding.title));
             if (finding.file) row.append(el("span", "finding-file", finding.file));
             if (finding.detail) row.append(mdNode("finding-detail", finding.detail));
@@ -1161,6 +1197,10 @@
           }
           card.append(section);
         }
+        const wellDone = partNode("well-done", "做得好的地方", report.wellDone || []);
+        if (wellDone) card.append(wellDone);
+        const verification = partNode("verification", "验证情况", report.verification ? verificationLines(report.verification) : []);
+        if (verification) card.append(verification);
         list.append(card);
       }
     }
@@ -1200,12 +1240,12 @@
       }
       const stageLabel = {
         grill: "Grilling", prd: "PRD", requirement: "PRD", design: "Design", spec: "Spec", plan: "Plan",
-        tasks: "Task", implement: "Implement", review: "Review", converge: "Converge",
+        tasks: "Task", implement: "Build", build: "Build", review: "Review", converge: "Converge",
       };
       const actionLabel = {
         approve: "已批准", "stage.approve": "已批准", finish: "已结束访谈", "grill.finish": "已结束访谈",
         feedback: "反馈", "stage.send": "反馈", "grill.send": "本轮回答", "req.create": "新建", "req.rename": "重命名",
-        veto: "否决不适用", "task.veto": "否决不适用", "review.decide": "审查决定", start: "开始实现", "implement.start": "开始实现",
+        veto: "否决不适用", "task.veto": "否决不适用", "review.decide": "审查决定", start: "开始实现", "build.start": "开始实现", "implement.start": "开始实现",
       };
       for (const item of items) {
         const card = el("div", `msg ${item.who || "agent"}`);
@@ -1237,7 +1277,7 @@
           state.data.settings = { ...state.data.settings, [field]: value };
           // Switching to auto while waiting for a manual start counts as clicking 开始实现.
           const req = currentReq();
-          if (field === "start" && value === "auto" && req?.implement?.started === false) req.implement = { ...req.implement, started: true };
+          if (field === "start" && value === "auto" && req?.build?.started === false) req.build = { ...req.build, started: true };
           showToast(field === "executor" ? `执行者已设为${EXECUTOR_LABEL[value]}` : `实现启动已设为${START_LABEL[value]}`);
         }
         delete state.pendingSettings[field];
@@ -1295,16 +1335,16 @@
     $("doc-send").addEventListener("click", () => sendDoc("stage.send"));
     $("doc-approve").addEventListener("click", () => sendDoc("stage.approve"));
     // The start event is the user's alone: it is what lets tasks leave "todo" with a manual start.
-    $("implement-begin").addEventListener("click", async () => {
+    $("build-begin").addEventListener("click", async () => {
       const req = currentReq();
       if (!req) return;
-      if (!(await post({ kind: "implement.start", id: req.id, stage: "implement" }))) return;
-      noteUserMessage(req, "implement", "start", "开始实现");
-      req.implement = { ...req.implement, started: true };
+      if (!(await post({ kind: "build.start", id: req.id, stage: "build" }))) return;
+      noteUserMessage(req, "build", "start", "开始实现");
+      req.build = { ...req.build, started: true };
       render();
       showToast("已开始实现");
     });
-    $("implement-send").addEventListener("click", sendImplement);
+    $("build-send").addEventListener("click", sendBuild);
     $("review-rework").addEventListener("click", () => decideReview("rework"));
     $("review-pass").addEventListener("click", () => decideReview("pass"));
 

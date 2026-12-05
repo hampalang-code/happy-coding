@@ -33,11 +33,11 @@ const taskEvent = (server, kind, tasks) => postEvent(server.url, {
 });
 const syncTasks = (server, tasks) => taskEvent(server, "stage.send", tasks);
 
-/** The requirement entered in Implement with a manual start: it now waits for the user. */
+/** The requirement entered in Build with a manual start: it now waits for the user. */
 async function waitingForStart(t) {
   const { cwd, server } = await project(t);
   const { body } = await postEvent(server.url, { kind: "settings.change", start: "manual" });
-  await runPatch(cwd, { agent: { handled: body.event.seq }, requirements: [{ id: "req-1", stage: "implement" }] });
+  await runPatch(cwd, { agent: { handled: body.event.seq }, requirements: [{ id: "req-1", stage: "build" }] });
   return { cwd, server };
 }
 
@@ -109,7 +109,7 @@ test("页面的编辑：批准任务清单的事件带的清单，同样并进�
 test("页面的编辑：否决「不适用」的事件带的清单，同样并进去", async (t) => {
   const { cwd, server } = await project(t);
 
-  await postEvent(server.url, { kind: "task.veto", id: "req-1", stage: "implement", taskId: "t-1", text: "请按 TDD 先写测试", tasks: WITHOUT_T3, removedTaskIds: ["t-3"] });
+  await postEvent(server.url, { kind: "task.veto", id: "req-1", stage: "build", taskId: "t-1", text: "请按 TDD 先写测试", tasks: WITHOUT_T3, removedTaskIds: ["t-3"] });
 
   assert.deepEqual(taskIds(await show(cwd, "req-1")), ["t-1", "t-2"]);
 });

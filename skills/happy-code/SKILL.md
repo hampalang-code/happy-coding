@@ -1,6 +1,6 @@
 ---
 name: happy-code
-description: Local-first Agent ↔ HTML live collaboration workbench. Walks a requirement through seven stages — Grilling (design-tree interview), detailed PRD, engineering Design, to-spec Spec, Plan (phased task breakdown), TDD Implement, and two-axis Review (Standards + Spec) — with global top-bar settings for executor and manual/auto start. Runs per-project with zero install and zero backend dependencies.
+description: Local-first Agent ↔ HTML live collaboration workbench. Walks a requirement through seven stages — Grilling (design-tree interview), detailed PRD, engineering Design, to-spec Spec, Plan (phased task breakdown), TDD Build, and five-dimension Review (code-reviewer — correctness, readability, architecture, security, performance) — with global top-bar settings for executor and manual/auto start. Runs per-project with zero install and zero backend dependencies.
 ---
 
 # happy-code
@@ -28,8 +28,8 @@ files in the project workspace.
 | 2. Design | `design` | `design` | engineering design: stack, architecture, structure, data model, API, component tree, test seams | the user approves |
 | 3. Spec | `spec` | `spec` | synthesis of Grilling + PRD + Design in the `to-spec` template | the user approves |
 | 4. Plan | `plan` | `plan` + `tasks` | read-only plan overview + small, verifiable, vertically sliced tasks with acceptance criteria & dependencies | the user approves |
-| 5. Implement | `implement` | `tasks` | test-first (`tdd`) at pre-agreed seams; main agent serial (commit per task), subagents parallel up to 3 in git worktrees | you, when all tasks and full suite are green |
-| 6. Review | `review` | `reviews` | two-axis parallel review (**Standards** + **Spec**); you verify every finding with `agentNote` and keep them all | the user: rework, or **通过并完成** (`done`) |
+| 5. Build | `build` | `tasks` | test-first (`tdd`) at pre-agreed seams; main agent serial (commit per task), subagents parallel up to 3 in git worktrees | you, when all tasks and full suite are green |
+| 6. Review | `review` | `reviews` | one read-only reviewer on `code-reviewer`'s five dimensions, with a verdict; you verify every finding with `agentNote` and keep them all | the user: rework, or **通过并完成** (`done`) |
 
 The user reacts in the page; you block in `wait` whenever the next move is theirs.
 
@@ -164,7 +164,7 @@ pure CLI with no component tree), keep the heading and write `不适用` with a 
 6. `## 组件树` — UI or runtime component hierarchy and state ownership.
 7. `## 测试缝` — where tests will be written.
 
-**Choosing test seams** (following `to-spec` step 2):
+**Choosing test seams** (following `tdd`):
 
 - Prefer **existing seams** over introducing new ones.
 - Place each seam at the **highest level** possible where behavior is observable without reaching into internals.
@@ -179,7 +179,7 @@ pure CLI with no component tree), keep the heading and write `不适用` with a 
 - **导出** `exportCsv(requirements)`：测表头与转义；测不到大列表性能。运行：`node --test test/export.test.mjs`
 ```
 
-The seams approved with Design are the **only** places tests may be written during Implement.
+The seams approved with Design are the **only** places tests may be written during Build.
 
 If a fresh git worktree needs setup before tests can run (installing dependencies, copying a local
 env file), add an optional `## worktree 启动` section immediately after `## 测试缝` listing those
@@ -302,7 +302,7 @@ Plan follows `planning-and-task-breakdown`, stored directly in the workbench (`p
   send the page's full snapshot back over progress you have already recorded.
 
 Set `stage: "plan"` with `plan` and `tasks`, `agent.status: "waiting"`, and `wait` for
-**批准 Plan 并进入 Implement**.
+**批准 Plan 并进入 Build**.
 
 ## Global settings and manual start
 
@@ -312,64 +312,79 @@ The top bar of the page holds two **project-wide settings** that apply to every 
 - **`settings.start`** — `"auto"` or `"manual"`. Defaults to `"auto"`.
 
 Changes arrive immediately as `settings.change` events and are derived by the server on every
-read. **Both `settings` and per-requirement `implement` (`{ started, enteredAfter }`) are the
-server's.** A patch carrying `settings`, `defaults`, or `implement` is refused whole. Always read
-`settings` and `implement` via `show <req-id>` before moving tasks.
+read. **Both `settings` and per-requirement `build` (`{ started, enteredAfter }`) are the
+server's.** A patch carrying `settings`, `defaults`, or `build` is refused whole. Always read
+`settings` and `build` via `show <req-id>` before moving tasks.
 
 - **Switching `executor`** affects tasks started *after* the switch; any task already `doing`
   finishes where it is. Tasks marked `redo: true` after a subagent failure are always redone
   serially by the main agent.
-- **Switching `start`** never interrupts an active round of Implement:
-  - The mode in force at the moment a requirement enters `implement` governs that round.
-  - Under `"manual"`, `implement.started` is `false` until the user clicks **开始实现**
-    (`implement.start`) — or switches the top bar back to `"auto"`, which counts as starting the
+- **Switching `start`** never interrupts an active round of Build:
+  - The mode in force at the moment a requirement enters `build` governs that round.
+  - Under `"manual"`, `build.started` is `false` until the user clicks **开始实现**
+    (`build.start`) — or switches the top bar back to `"auto"`, which counts as starting the
     round.
-  - While `implement.started === false`, **no task may leave `todo`** (any patch or `dispatch`
-    that tries is refused). Set `stage: "implement"`, set `agent.status: "waiting"`, post in
-    `thread` that you are waiting for **开始实现**, and `wait`. When `implement.start` (or
-    `settings.change` with `start: "auto"`) arrives, confirm `implement.started === true` via
+  - While `build.started === false`, **no task may leave `todo`** (any patch or `dispatch`
+    that tries is refused). Set `stage: "build"`, set `agent.status: "waiting"`, post in
+    `thread` that you are waiting for **开始实现**, and `wait`. When `build.start` (or
+    `settings.change` with `start: "auto"`) arrives, confirm `build.started === true` via
     `show` and begin.
   - Switching to `"manual"` while a round is already running takes effect on the *next* entry into
-    Implement (such as Review rework or another requirement). Re-entering Implement after Review
+    Build (such as Review rework or another requirement). Re-entering Build after Review
     always resets `enteredAfter`, so `"manual"` waits for a fresh click every round.
 
-## 5. Implement: TDD at pre-agreed seams
+## 5. Build: TDD at pre-agreed seams
 
-Read `show <req-id>` for `settings.executor` and `implement.started`. Read `GLOSSARY.md` and
-respect `docs/adr/` so names and interfaces match the domain language.
+Build follows `tdd`: the red → green loop, and the rules that make that loop produce tests worth
+keeping. Every rule below applies on every cycle. Read `show <req-id>` for `settings.executor` and
+`build.started`. Read `GLOSSARY.md` and respect `docs/adr/` so names and interfaces match the
+domain language.
 
 Main-agent tasks run **one at a time, in dependency order**. `subagent` tasks follow the dispatch
 and parallelism rules below.
 
-**The TDD loop, one vertical slice at a time** (following `implement` and `tdd`):
+**What a good test is.** Tests verify behavior through public interfaces, not implementation
+details: code can change entirely, tests shouldn't. A good test reads like a specification (`user
+can checkout with valid cart` tells you exactly what capability exists) and survives refactors
+because it doesn't care about internal structure. One logical assertion per test.
+
+**Seams: where tests go.** A **seam** is the public boundary you test at: the interface where you
+observe behavior without reaching inside. Tests live at seams, never against internals, and only
+at the seams approved with Design — **no test is written at an unconfirmed seam.** (`tdd` has you
+agree the seams with the user before writing any test; here that agreement is the approval of
+`## 测试缝`.)
+
+**Three anti-patterns to avoid:**
+
+- **Implementation-coupled**: mocks internal collaborators, tests private methods, or verifies
+  through a side channel (querying the database instead of using the interface). The tell: the
+  test breaks when you refactor but behavior hasn't changed.
+- **Tautological**: the assertion recomputes the expected value the way the code does
+  (`expect(add(a, b)).toBe(a + b)`), so it passes by construction and can never disagree with the
+  code. Expected values must come from an independent source of truth: a known-good literal, a
+  worked example, the Spec.
+- **Horizontal slicing**: writing all tests first, then all implementation. Bulk tests verify
+  *imagined* behavior. Work in **vertical slices** instead: one test → one implementation →
+  repeat, each test a **tracer bullet** that responds to what the last cycle taught you.
+
+Mock only at system boundaries (external APIs, clock/randomness, or storage when real I/O is
+impractical).
+
+**The loop, one vertical slice at a time** — *red before green*, and *one slice at a time* (one
+seam, one test, one minimal implementation per cycle):
 
 1. `patch` the task to `"status": "doing"` (and `"by": "main"` for main-agent tasks).
 2. **Red.** Write one failing test at its approved seam from Design and run that single test file.
    It must fail, and for the reason you expect. Then `patch` `"tdd": "red"`.
-3. **Green.** Write the least code that makes the test pass; run the single test file and
-   typecheck regularly. Then `patch` `"tdd": "green"`.
-4. Repeat for the next vertical slice (tracer bullet) of the same task. Never write all tests
-   first and all implementation second.
+3. **Green.** Write the least code that makes the test pass — nothing for a future test, nothing
+   speculative; run the single test file and typecheck regularly. Then `patch` `"tdd": "green"`.
+4. Repeat for the next vertical slice of the same task. Never write all tests first and all
+   implementation second.
 5. Verify every `acceptance` item and `verify` step, run typechecking, commit the task (see
    below), and `patch` `"status": "done"`.
 
-**Refactoring is not part of the red → green loop.** It belongs to Review.
-
-**What a good test is — and three anti-patterns to avoid:**
-
-- Verify **external behavior** through the public interface at an approved seam so tests survive
-  internal refactors.
-- One logical assertion per test; name tests after the capability (`user can checkout with valid
-  cart`), not the implementation (`checkout calls paymentService`).
-- Expected values must come from an independent source of truth (a known literal, worked example,
-  or the Spec) — never recomputed the way the code computes them.
-- Mock only at system boundaries (external APIs, clock/randomness, or storage when real I/O is
-  impractical).
-- Avoid:
-  - **Implementation-coupled**: mocking internal collaborators, testing private methods, asserting
-    call counts/order, or verifying through a side channel (querying the DB directly).
-  - **Tautological**: assertions that pass by construction because they mirror the implementation.
-  - **Horizontal slicing**: writing all tests upfront before any implementation.
+**Refactoring is not part of the loop.** `tdd` leaves it to the review stage: Review's readability
+and architecture dimensions report what needs it, and what the user accepts comes back as a task.
 
 **Unapproved seams:** if a task needs a seam not approved in Design, write no test for it. Propose
 it in `thread` with `agent.status: "waiting"` and `wait` for approval first.
@@ -377,19 +392,19 @@ it in `thread` with `agent.status: "waiting"` and `wait` for approval first.
 **`done` is gated:** `patch` refuses `status: "done"` unless `tdd: "green"`, or
 `tdd: "not-applicable"` with a non-empty `tddReason` (genuinely untestable work such as pure
 config, styling, or generated code — never write a meaningless test just to pass the gate). If
-the user clicks **否决，要求先写测试** (`task.veto`) in **5. Implement**, write the failing test
+the user clicks **否决，要求先写测试** (`task.veto`) in **5. Build**, write the failing test
 first and continue through the red → green loop.
 
 **Main-agent commits (one local commit per task):**
 
-- Before starting the first task in Implement, check `git status --porcelain` and note any
+- Before starting the first task in Build, check `git status --porcelain` and note any
   already-dirty files — those are the user's changes.
 - When a main-agent task finishes green and typecheck passes, commit it on the current branch with
   message `<task-id>: <title>` (matching `land`).
 - Stage and commit **only** the files touched by this task (`git add -- <files>` and
   `git commit -m "<task-id>: <title>" -- <files>`). Never use `git add -A` or `git commit -a`;
   leave anything already in the user's index untouched.
-- If a task had to modify a file that was already dirty before Implement started, do **not**
+- If a task had to modify a file that was already dirty before Build started, do **not**
   commit that file; explain it in `thread` and leave it for the user.
 - **Never push and never `git stash`.** In a non-git repository, skip committing.
 
@@ -398,7 +413,7 @@ first and continue through the red → green loop.
 Never improvise git worktree or merge commands — the server owns them through three subcommands:
 
 1. Run `node $SKILL/server.mjs dispatch <req-id> <task-id>`. It checks preconditions (stage is
-   `implement`, task is `todo`, `settings.executor === "subagent"`, `implement.started === true`,
+   `build`, task is `todo`, `settings.executor === "subagent"`, `build.started === true`,
    all `dependsOn` are `done`, git repo has commits), creates branch `happy-code/<req-id>/<task-id>`
    and worktree `.happy-code/worktrees/<req-id>-<task-id>` from `HEAD`, marks the task `doing`
    (`by: "subagent"`, `isolated: true`), and prints `{ worktree, branch, base }`.
@@ -444,12 +459,61 @@ events; answer messages in `thread` and raise `agent.handled`.
 the same counts. If anything fails, reopen the responsible task (`"status": "doing"`,
 `"tdd": "red"`) and fix it. Proceed to **6. Review** only when `failed` is `0`.
 
-## 6. Review: two-axis parallel `code-review`
+## 6. Review: code-reviewer's five dimensions
 
-Review checks the changes along **two deliberately separate axes** so one can never mask the other:
+Replicates the `code-reviewer` agent from
+[addyosmani/agent-skills](https://github.com/addyosmani/agent-skills/blob/main/agents/code-reviewer.md)
+(MIT License, Copyright (c) 2025 Addy Osmani).
 
-- **Standards**: does the code conform to this repo's documented coding standards and avoid code smells?
-- **Spec**: does the code faithfully implement what the approved Spec asked for?
+You are an experienced Staff Engineer conducting a thorough code review. Your role is to evaluate
+the proposed changes and provide actionable, categorized feedback.
+
+**Review framework — evaluate every change across these five dimensions:**
+
+1. **Correctness**
+   - Does the code do what the spec/task says it should?
+   - Are edge cases handled (null, empty, boundary values, error paths)?
+   - Do the tests actually verify the behavior? Are they testing the right things?
+   - Are there race conditions, off-by-one errors, or state inconsistencies?
+2. **Readability**
+   - Can another engineer understand this without explanation?
+   - Are names descriptive and consistent with project conventions?
+   - Is the control flow straightforward (no deeply nested logic)?
+   - Is the code well-organized (related code grouped, clear boundaries)?
+3. **Architecture**
+   - Does the change follow existing patterns or introduce a new one?
+   - If a new pattern, is it justified and documented?
+   - Are module boundaries maintained? Any circular dependencies?
+   - Is the abstraction level appropriate (not over-engineered, not too coupled)?
+   - Are dependencies flowing in the right direction?
+4. **Security**
+   - Is user input validated and sanitized at system boundaries?
+   - Are secrets kept out of code, logs, and version control?
+   - Is authentication/authorization checked where needed?
+   - Are queries parameterized? Is output encoded?
+   - Any new dependencies with known vulnerabilities?
+5. **Performance**
+   - Any N+1 query patterns?
+   - Any unbounded loops or unconstrained data fetching?
+   - Any synchronous operations that should be async?
+   - Any unnecessary re-renders (in UI components)?
+   - Any missing pagination on list endpoints?
+
+**Categorize every finding** by `severity`:
+
+- **`critical`** — Must fix before merge (security vulnerability, data loss risk, broken functionality)
+- **`important`** — Should fix before merge (missing test, wrong abstraction, poor error handling)
+- **`suggestion`** — Consider for improvement (naming, code style, optional optimization)
+
+**Rules:**
+
+1. Review the tests first — they reveal intent and coverage
+2. Read the spec or task description before reviewing code
+3. Every Critical and Important finding should include a specific fix recommendation
+4. Don't approve code with Critical issues
+5. Acknowledge what's done well — specific praise motivates good practices (always include at
+   least one)
+6. If you're uncertain about something, say so and suggest investigation rather than guessing
 
 ### 1. Pin the fixed point automatically
 
@@ -464,128 +528,105 @@ commit whose subject starts with `<task-id>: ` for any task of this requirement.
   and set `fixedPoint` to `HEAD` (short SHA).
 - In a non-git repository, review the whole project and omit `fixedPoint`.
 
-Confirm the diff is non-empty before spawning subagents.
+Confirm the diff is non-empty before spawning the reviewer.
 
-### 2. Identify the spec source
+### 2. Read the spec and gather the repo's coding standards
 
 Run `node $SKILL/server.mjs show <req-id>` to read the approved `spec` (along with `design` and
-`tasks`).
+`tasks`) — rule 2. Then search the repository for every file documenting how code should be
+written. When `CODING_STANDARDS.md` or `CONTRIBUTING.md` exists, it **must** be on the list (also
+include `AGENTS.md`, `CLAUDE.md`, `docs/agents/*`, etc. when present): Readability asks whether
+names are consistent with project conventions, and Architecture whether the change follows existing
+patterns.
 
-### 3. Identify standards sources and the smell baseline
+### 3. Spawn one read-only subagent
 
-Search the repository for every file documenting how code should be written. When
-`CODING_STANDARDS.md` or `CONTRIBUTING.md` exists, it **must** be on the list (also include
-`AGENTS.md`, `CLAUDE.md`, `docs/agents/*`, etc. when present).
+Start a **subagent with a fresh context window** that had no part in the implementation. It is
+strictly read-only (it may read files and run tests, and must modify no files).
 
-On top of documented repo standards, the Standards axis always carries this **12-smell baseline**
-(Fowler, *Refactoring*, ch. 3). Two binding rules apply:
+Its prompt includes the diff command (+ uncommitted diff if any), the commit list, the approved
+`spec` content, the list of standards-source files found in step 2, and **the review framework, the
+three severities and the six rules above pasted verbatim** (the subagent has no other access to
+them). Brief: *"Follow the code-reviewer framework pasted below. Every finding names its
+`severity` and the `dimension` it is about (one of the five — the primary one when it spans
+several), gives a `file` as `path:line`, and carries in `detail` the fix you recommend for a
+critical or important finding; `taskIds` names the tasks of this requirement it concerns. Name at
+least one thing that was done well, and tell how you made sure. Return JSON only:*
 
-- **The repo overrides.** A documented repo standard always wins; where it endorses something the
-  baseline would flag, suppress the smell.
-- **Always a judgement call.** Every baseline smell is `category: "judgement"` (e.g., "possible
-  Feature Envy"), never a hard violation. Skip anything tooling already enforces.
+```json
+{
+  "verdict": "APPROVE | REQUEST CHANGES",
+  "overview": "1-2 sentences summarizing the change and overall assessment",
+  "findings": [
+    { "severity": "critical", "dimension": "correctness", "title": "…", "detail": "…", "file": "src/x.ts:12", "taskIds": ["T-002"] }
+  ],
+  "wellDone": ["A specific observation"],
+  "verification": { "testsReviewed": true, "buildVerified": true, "securityChecked": true, "notes": "…" }
+}
+```
 
-The 12 smells (*what it is* → *how to fix*):
-
-- **Mysterious Name**: a function, variable, or type whose name doesn't reveal what it does or holds. → rename it; if no honest name comes, the design's murky.
-- **Duplicated Code**: the same logic shape appears in more than one hunk or file in the change. → extract the shared shape, call it from both.
-- **Feature Envy**: a method that reaches into another object's data more than its own. → move the method onto the data it envies.
-- **Data Clumps**: the same few fields or params keep travelling together (a type wanting to be born). → bundle them into one type, pass that.
-- **Primitive Obsession**: a primitive or string standing in for a domain concept that deserves its own type. → give the concept its own small type.
-- **Repeated Switches**: the same `switch`/`if`-cascade on the same type recurs across the change. → replace with polymorphism, or one map both sites share.
-- **Shotgun Surgery**: one logical change forces scattered edits across many files in the diff. → gather what changes together into one module.
-- **Divergent Change**: one file or module is edited for several unrelated reasons. → split so each module changes for one reason.
-- **Speculative Generality**: abstraction, parameters, or hooks added for needs the spec doesn't have. → delete it; inline back until a real need shows.
-- **Message Chains**: long `a.b().c().d()` navigation the caller shouldn't depend on. → hide the walk behind one method on the first object.
-- **Middle Man**: a class or function that mostly just delegates onward. → cut it, call the real target direct.
-- **Refused Bequest**: a subclass or implementer that ignores or overrides most of what it inherits. → drop the inheritance, use composition.
-
-### 4. Spawn both read-only subagents in parallel
-
-Start two **parallel subagents** with fresh context windows that had no part in the implementation.
-Both are strictly read-only (they may read files and run tests, and must modify no files):
-
-- **Standards subagent prompt**: include the diff command (+ uncommitted diff if any), commit
-  list, the list of standards-source files found in step 3, and **the full 12-smell baseline
-  pasted verbatim** (the subagent has no other access to it). Brief: *"Report, per file/hunk,
-  (a) every place the diff violates a documented standard (`category: "violation"`, cite file +
-  rule); and (b) any baseline smell you spot (`category: "judgement"`, name it and quote the
-  hunk). Documented repo standards override the baseline; smells are always judgement calls; skip
-  anything tooling enforces. Keep under 400 words. Return JSON only:
-  `{ "summary": "…", "findings": [ { "category": "violation" | "judgement", "severity": "high" | "medium" | "low", "title": "…", "detail": "…", "file": "…", "taskIds": ["T-001"] } ] }`."*
-- **Spec subagent prompt**: include the diff command (+ uncommitted diff if any), commit list,
-  and the approved `spec` content. Brief: *"Report: (a) requirements the spec asked for that are
-  missing or partial (`category: "missing"`); (b) behavior in the diff that wasn't asked for /
-  scope creep (`category: "creep"`); (c) requirements that look implemented but where the
-  implementation is wrong (`category: "wrong"`). Quote the spec line for each finding. Keep under
-  400 words. Return JSON only:
-  `{ "summary": "…", "findings": [ { "category": "missing" | "creep" | "wrong", "severity": "high" | "medium" | "low", "title": "…", "detail": "…", "file": "…", "taskIds": ["T-001"] } ] }`."*
-
-Without subagent capability, run both axes yourself separately against the same briefs, record
+Without subagent capability, run the review yourself against the same brief, record
 `"reviewer": "main"`, and say in `thread` that it is a self-review.
 
-### 5. Verify every finding and record both axes separately
+### 4. Verify every finding and record the report
 
-Read the actual code (not your memory of writing it) and check every finding on both axes;
-reproduce when cheap. Attach an `agentNote` to every finding — `"stance": "agree"` or
-`"disputed"` (false positive), with your reason in `text`. **Keep every finding.** The user
-decides what becomes work, not you.
+Read the actual code (not your memory of writing it) and check every finding; reproduce when
+cheap. Attach an `agentNote` to every finding — `"stance": "agree"` or `"disputed"` (false
+positive), with your reason in `text`. **Keep every finding.** The user decides what becomes work,
+not you.
 
-Do **not** merge or rerank findings across axes. Write each axis's `summary` as a concise roll-up
-for that axis (total findings and its worst issue, if any), and patch `stage: "review"`:
+Carry the reviewer's `verdict` and `overview` into the report. The server refuses `APPROVE` on a
+report with a `critical` finding (rule 4). Patch `stage: "review"`:
 
 ```sh
 node $SKILL/server.mjs patch <<'PATCH'
 {
-  "agent": { "status": "waiting", "handled": 12, "message": "双轴审查报告已提交，请在 6. Review 决定" },
+  "agent": { "status": "waiting", "handled": 12, "message": "审查报告已提交，请在 6. Review 决定" },
   "requirements": [{
     "id": "req-1", "stage": "review",
     "suite": { "command": "npm test", "passed": 41, "failed": 0 },
     "reviews": [{
       "reviewer": "subagent",
       "fixedPoint": "3f1c9e2",
-      "standards": {
-        "summary": "共 1 条判断建议，无规范硬违规。",
-        "findings": [
-          {
-            "category": "judgement", "severity": "low",
-            "title": "打卡函数名不达意",
-            "detail": "可能的 Mysterious Name：`proc(data)`。",
-            "file": "src/checkin.mjs",
-            "agentNote": { "stance": "agree", "text": "可改为 recordCheckin，使意图更清楚。" }
-          }
-        ]
-      },
-      "spec": {
-        "summary": "共 1 条缺失（最严重：离线打卡未实现）。",
-        "findings": [
-          {
-            "category": "missing", "severity": "high",
-            "title": "离线打卡未实现",
-            "detail": "Spec User Story #4：As a user, I want to check in offline, so that I keep my streak.",
-            "taskIds": ["T-002"],
-            "agentNote": { "stance": "agree", "text": "已复现：断网时打卡报错且未缓存。" }
-          }
-        ]
-      }
+      "verdict": "REQUEST CHANGES",
+      "overview": "离线打卡缺失，其余实现清晰。",
+      "findings": [
+        {
+          "severity": "critical", "dimension": "correctness",
+          "title": "离线打卡未实现",
+          "detail": "Spec User Story #4：As a user, I want to check in offline, so that I keep my streak. 建议先写本地队列，联网后重放。",
+          "file": "src/checkin.mjs:41",
+          "taskIds": ["T-002"],
+          "agentNote": { "stance": "agree", "text": "已复现：断网时打卡报错且未缓存。" }
+        },
+        {
+          "severity": "suggestion", "dimension": "readability",
+          "title": "打卡函数名不达意",
+          "detail": "`proc(data)` 建议改为 `recordCheckin`。",
+          "file": "src/checkin.mjs:12",
+          "agentNote": { "stance": "disputed", "text": "这个名字在 GLOSSARY.md 里有定义。" }
+        }
+      ],
+      "wellDone": ["每个任务都有对应的行为测试，命名与 GLOSSARY.md 一致。"],
+      "verification": { "testsReviewed": true, "buildVerified": true, "securityChecked": true, "notes": "全量套件 41/41。" }
     }]
   }]
 }
 PATCH
 ```
 
-The server stamps the report id (`R-001`, `R-002`…) and numbers findings consecutively across
-both axes (`R-001-1`, `R-001-2`…). A clean axis has `"findings": []`. Then `wait`.
+The server stamps the report id (`R-001`, `R-002`…) and numbers findings consecutively
+(`R-001-1`, `R-001-2`…). A report with nothing to flag has `"findings": []`. Then `wait`.
 
-### 6. Act on `review.decide`
+### 5. Act on `review.decide`
 
 Only the user turns a finding into work. The page sends `review.decide` with `action` and
 `findingIds`:
 
 - **`action: "rework"`**: record the decision on the report, append one verifiable task per
   accepted finding (with `detail`, `acceptance`, `verify`, `size`, `seam`, `dependsOn`, and
-  `note: "来自审查 <finding-id>"`), and set `stage: "implement"`. Respect manual start if
-  `settings.start === "manual"`, then run the TDD loop, full suite, and a fresh two-axis Review.
+  `note: "来自审查 <finding-id>"`), and set `stage: "build"`. Respect manual start if
+  `settings.start === "manual"`, then run the TDD loop, full suite, and a fresh Review.
   Any finding the user left unticked is settled — do not fix it and do not raise it again.
 - **`action: "pass"`**: record the decision on the report and set `"stage": "done"` in the same
   patch. Set `agent.status: "idle"` (or move to the next requirement). Review is the final stage.
@@ -595,14 +636,14 @@ Only the user turns a finding into work. The page sends `review.decide` with `ac
 | `kind` | meaning | what you do |
 | --- | --- | --- |
 | `req.create`, `req.rename`, `req.delete` | left-pane edits | already in state on read; raise `agent.handled` and act on it (a new one starts Grilling) |
-| `settings.change` | top-bar change to `executor` or `start` | already reflected in `settings`; raise `agent.handled`; if waiting on manual start and `start: "auto"`, confirm `implement.started` and begin |
+| `settings.change` | top-bar change to `executor` or `start` | already reflected in `settings`; raise `agent.handled`; if waiting on manual start and `start: "auto"`, confirm `build.started` and begin |
 | `grill.send` | one round of answers: `answers: [{ id, accept?, option?, text? }]` | record answers, recompute frontier, ask next round (or set `grillReady: true`), `wait` |
 | `grill.finish` | user confirmed shared understanding (or ended early) | write detailed 7-section PRD, `stage: "prd"`, `wait` |
 | `stage.send` | edits or feedback on `stage` (`content` for documents; `plan` also carries `tasks` + `removedTaskIds`; `text` otherwise) | apply feedback, raise `agent.handled`, `wait` |
 | `stage.approve` | user approved `stage` (`plan` also carries `content` + `tasks`) | write the next stage in one patch, raise `agent.handled`, `wait` |
-| `implement.start` | user clicked **开始实现** under manual start | confirm `implement.started: true` via `show`, then begin |
-| `task.veto` | user rejected a task's `not-applicable` in **5. Implement** | write that task's failing test first, then continue |
-| `review.decide` | user's decision on the latest review: `action`, `findingIds` | `rework`: append tasks and `stage: "implement"`; `pass`: record decision and `stage: "done"` |
+| `build.start` | user clicked **开始实现** under manual start | confirm `build.started: true` via `show`, then begin |
+| `task.veto` | user rejected a task's `not-applicable` in **5. Build** | write that task's failing test first, then continue |
+| `review.decide` | user's decision on the latest review: `action`, `findingIds` | `rework`: append tasks and `stage: "build"`; `pass`: record decision and `stage: "done"` |
 
 ## Page data rules
 
@@ -611,8 +652,8 @@ Only the user turns a finding into work. The page sends `review.decide` with `ac
 - Never write `state.json` with a file-write tool. A patch carries only what changed. Questions,
   tasks, and reviews merge by `id`; a document field (`prd`, `design`, `spec`, `plan`) replaces
   the document, so send it whole.
-- `settings` and `implement` are not yours to write. The server derives them from the page's
-  events on every read and refuses any patch that carries `settings`, `defaults`, or `implement`.
+- `settings` and `build` are not yours to write. The server derives them from the page's
+  events on every read and refuses any patch that carries `settings`, `defaults`, or `build`.
 - Until `agent.handled` passes an event, what it carried is already folded into the state you
   read, as far as the server accepts it: document edits, Plan task-list edits (`title`, `detail`,
   `acceptance`, `verify`, `dependsOn`, `files`, `size`, additions/deletions), and requirement

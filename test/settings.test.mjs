@@ -82,12 +82,12 @@ test("设置：Agent 的 patch 写 settings 被整条拒绝，且不落盘", asy
   assert.equal((await show(cwd, "req-1")).title, "每日习惯打卡");
 });
 
-test("设置：Agent 的 patch 写 implement 被整条拒绝，同一条里的其它改动也不落盘", async (t) => {
+test("设置：Agent 的 patch 写 build 被整条拒绝，同一条里的其它改动也不落盘", async (t) => {
   const cwd = await projectWithOneRequirement(t);
 
   await assert.rejects(
-    runPatch(cwd, { requirements: [{ id: "req-1", title: "改个名字", implement: { started: true } }] }),
-    /implement is derived/,
+    runPatch(cwd, { requirements: [{ id: "req-1", title: "改个名字", build: { started: true } }] }),
+    /build is derived/,
   );
 
   assert.equal((await show(cwd, "req-1")).title, "每日习惯打卡");
@@ -174,8 +174,8 @@ test("设置：旧状态文件里的 defaults 与任务上的 assignee 读取时
   await runPatch(cwd, { agent: { handled: 0 } });
   const saved = JSON.parse(await readFile(stateFile, "utf8"));
   assert.deepEqual(
-    ["defaults" in saved, "assignee" in saved.requirements[0].tasks[0], saved.requirements[0].implement],
-    [false, false, { started: true, enteredAfter: 0 }],
+    ["defaults" in saved, "assignee" in saved.requirements[0].tasks[0], "implement" in saved.requirements[0], saved.requirements[0].build],
+    [false, false, false, { started: true, enteredAfter: 0 }],
   );
 });
 

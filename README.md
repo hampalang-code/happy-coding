@@ -1,10 +1,10 @@
 # Happy Code
 
-一个自包含的 coding agent skill：Agent 和你在本地 HTML 页面里协作，把一个想法从 Grilling 访谈一路推进到双轴代码审查并完成交付。零安装、零后台依赖，页面服务与数据都跟着项目走。
+一个自包含的 coding agent skill：Agent 和你在本地 HTML 页面里协作，把一个想法从 Grilling 访谈一路推进到五维度代码审查并完成交付。零安装、零后台依赖，页面服务与数据都跟着项目走。
 
 ## 七个阶段
 
-每条需求依次走过七个阶段，页面上每个阶段一个标签。你负责拍板、审阅、编辑和批准，Agent 负责深度提问、写文档、拆任务、TDD 实现和双轴审查。
+每条需求依次走过七个阶段，页面上每个阶段一个标签。你负责拍板、审阅、编辑和批准，Agent 负责深度提问、写文档、拆任务、TDD 实现和五维度审查。
 
 | 标签 | 阶段 | 内容 | 谁推进 |
 | --- | --- | --- | --- |
@@ -13,8 +13,8 @@
 | 2. Design | `design` | 工程技术设计：技术栈、架构、结构、数据模型、API、组件树、测试缝（及可选 `worktree 启动`） | 你批准 |
 | 3. Spec | `spec` | 复刻 `to-spec`：综合前序决策，输出 Problem Statement、Solution、User Stories、Implementation/Testing Decisions、Out of Scope | 你批准 |
 | 4. Plan | `plan` | 复刻 `planning-and-task-breakdown`：上半区是概览、阶段检查点与风险，下半区是纵向切分、可验证的任务清单（带验收标准、验证步骤、文件与 XS–L 规模） | 你批准 |
-| 5. Implement | `implement` | 复刻 `implement` + `tdd`：在批准的测试缝上红→绿逐片实现；主 agent 串行并逐任务本地提交，subagent 在独立 worktree 并行最多 3 个 | Agent，全部绿且全量测试通过后推进 |
-| 6. Review | `review` | 复刻 `code-review`：双轴并行只读 subagent 分别审查 **Standards**（仓库规范 + 12 条 Fowler 坏味道）与 **Spec**，主 agent 逐条核实并附意见、不跨轴混排 | 你决定：要改（回 Implement），或「通过并完成」 |
+| 5. Build | `build` | 复刻 `tdd`：在 Design 批准的测试缝上红→绿逐片实现；主 agent 串行并逐任务本地提交，subagent 在独立 worktree 并行最多 3 个 | Agent，全部绿且全量测试通过后推进 |
+| 6. Review | `review` | 复刻 [`code-reviewer`](https://github.com/addyosmani/agent-skills/blob/main/agents/code-reviewer.md)：一个只读 subagent 从正确性、可读性、架构、安全、性能五个维度审查，按 Critical / Important / Suggestion 分级并给出结论；主 agent 逐条核实并附意见，一条都不删 | 你决定：要改（回 Build），或「通过并完成」 |
 
 ## 快速开始
 
@@ -75,11 +75,11 @@
 - 任务只有在测试通过（`tdd: "green"`），或写明原因的「不适用」后才能标记完成。
 - 任务的依赖必须存在且不成环；任务规模只允许 `XS`、`S`、`M`、`L`，更大的任务（如 `XL`）会被拒绝并要求继续拆小。
 - Grilling 问题的依赖（`deps`）必须指向本需求已存在的问题。
-- 全局设置只能由你在顶栏选：`settings`（`executor` 与 `start`）以及需求的 `implement`（`started`、`enteredAfter`）都由服务端从事件推导，Agent 的 patch 写不了。
-- 启动方式为「手动」时，进入 Implement 后在你点「开始实现」（或把顶栏切回「自动」）之前，任务不会离开待办；运行中切到「手动」不打断当前轮，下次重新进入 Implement（如审查返工）时再等你点一次。
+- 全局设置只能由你在顶栏选：`settings`（`executor` 与 `start`）以及需求的 `build`（`started`、`enteredAfter`）都由服务端从事件推导，Agent 的 patch 写不了。
+- 启动方式为「手动」时，进入 Build 后在你点「开始实现」（或把顶栏切回「自动」）之前，任务不会离开待办；运行中切到「手动」不打断当前轮，下次重新进入 Build（如审查返工）时再等你点一次。
 - subagent 派发与收尾走服务端命令：在独立 worktree 里隔离开发，收尾前在 worktree 和主工作区各跑一次测试，失败或冲突自动清理并标明重做；你的暂存区或重叠的未提交改动会直接挡住收尾（退出码 3），绝不替你 stash 或提交，也永不推送。
-- 审查报告只能追加，已提交的报告只接受你的决定。每份报告必须包含 `standards` 与 `spec` 两个独立轴，发现的 `category` 必须属于所在轴（Standards 为 `violation` / `judgement`，Spec 为 `missing` / `creep` / `wrong`），标明审查者（`reviewer`：`subagent` 或缺省 `main`），主 agent 的核实意见（`agentNote`）只能是 `agree` 或 `disputed` 且必带理由，取值不对整条拒绝。
-- 旧版数据（`requirement` / `tasks` / `converge` 阶段、审阅清单、收敛报告、按任务 `assignee`、单列表审查报告）读取时在内存中自动迁移，下次写入落盘。
+- 审查报告只能追加，已提交的报告只接受你的决定。每份报告必须带结论（`verdict`：`APPROVE` 或 `REQUEST CHANGES`）与发现列表，每条发现标明分级（`critical` / `important` / `suggestion`）与维度（`correctness` / `readability` / `architecture` / `security` / `performance`），取值不对整条拒绝；有 `critical` 发现的报告不能是 `APPROVE`。报告标明审查者（`reviewer`：`subagent` 或缺省 `main`），主 agent 的核实意见（`agentNote`）只能是 `agree` 或 `disputed` 且必带理由。
+- 旧版数据（`requirement` / `tasks` / `converge` 阶段、审阅清单、收敛报告、按任务 `assignee`、`implement` 阶段与字段、旧形状的审查报告）读取时在内存中自动迁移，下次写入落盘；阶段还叫 Implement 时页面发出的 `implement.start` 照旧算作开始。
 
 ## 开发
 

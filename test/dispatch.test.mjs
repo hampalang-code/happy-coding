@@ -11,17 +11,17 @@ const BRANCH = "happy-code/req-1/t-1";
 const worktreeOf = (cwd, task, req = "req-1") => join(cwd, ".happy-code", "worktrees", `${req}-${task}`);
 const readFileUtf8 = (file) => readFile(file, "utf8");
 
-/** A git project whose requirement is in Implement, with subagents as the executor and that start mode. */
+/** A git project whose requirement is in Build, with subagents as the executor and that start mode. */
 async function subagentProject(t, { start = "auto" } = {}) {
   const cwd = await gitProject(t, "happy-code-dispatch-");
   const server = await startProjectServer(cwd, t);
-  // Chosen before the requirement enters Implement: the mode in force at that moment is the one this round goes by.
+  // Chosen before the requirement enters Build: the mode in force at that moment is the one this round goes by.
   await postEvent(server.url, { kind: "settings.change", executor: "subagent", start });
   await runPatch(cwd, {
     requirements: [{
       id: "req-1",
       title: "每日习惯打卡",
-      stage: "implement",
+      stage: "build",
       tasks: [
         { id: "t-1", title: "搭建列表", status: "todo" },
         { id: "t-2", title: "记录打卡", status: "todo", dependsOn: ["t-1"] },
@@ -130,10 +130,10 @@ test("派发：分支与 worktree 从当前 HEAD 创建", async (t) => {
   );
 });
 
-test("派发的前置检查：需求不在 implement 阶段", async (t) => {
+test("派发的前置检查：需求不在 build 阶段", async (t) => {
   const cwd = await subagentProject(t);
   await runPatch(cwd, { requirements: [{ id: "req-1", stage: "plan" }] });
-  await dispatchRefused(cwd, /not in the implement stage/);
+  await dispatchRefused(cwd, /not in the build stage/);
 });
 
 test("派发的前置检查：任务不是待办", async (t) => {
@@ -144,7 +144,7 @@ test("派发的前置检查：任务不是待办", async (t) => {
 
 test("派发的前置检查：全局执行者是主 agent", async (t) => {
   const cwd = await gitProject(t, "happy-code-dispatch-");
-  await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "implement", tasks: [{ id: "t-1", title: "搭建列表", status: "todo" }] }] });
+  await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "build", tasks: [{ id: "t-1", title: "搭建列表", status: "todo" }] }] });
 
   await dispatchRefused(cwd, /t-1 is the main agent's under the project's executor; dispatch is for subagent tasks/);
 });
@@ -163,7 +163,7 @@ test("派发的前置检查：依赖的任务还没完成", async (t) => {
 
 test("派发的前置检查：项目不是 git 仓库，错误信息指明降级路径", async (t) => {
   const cwd = await tempProject(t, "happy-code-dispatch-");
-  await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "implement", tasks: [{ id: "t-1", title: "搭建列表", status: "todo" }] }] });
+  await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "build", tasks: [{ id: "t-1", title: "搭建列表", status: "todo" }] }] });
   const server = await startProjectServer(cwd, t);
   await postEvent(server.url, { kind: "settings.change", executor: "subagent" });
   const before = await show(cwd, "req-1");
@@ -174,7 +174,7 @@ test("派发的前置检查：项目不是 git 仓库，错误信息指明降级
 test("派发的前置检查：git 仓库还没有提交", async (t) => {
   const cwd = await tempProject(t, "happy-code-dispatch-");
   await runGit(cwd, ["init", "-b", "main"]);
-  await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "implement", tasks: [{ id: "t-1", title: "搭建列表", status: "todo" }] }] });
+  await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "build", tasks: [{ id: "t-1", title: "搭建列表", status: "todo" }] }] });
   const server = await startProjectServer(cwd, t);
   await postEvent(server.url, { kind: "settings.change", executor: "subagent" });
   await dispatchRefused(cwd, /Not a git repository/);
@@ -321,7 +321,7 @@ test("收尾失败：分支上只有空提交时按收尾失败处理，用户�
 test("两条需求下的同名任务各有自己的 worktree，对其中一条调用 fail 不影响另一条", async (t) => {
   const cwd = await subagentProject(t);
   await runPatch(cwd, {
-    requirements: [{ id: "req-2", title: "另一条需求", stage: "implement", tasks: [{ id: "t-1", title: "同名任务", status: "todo" }] }],
+    requirements: [{ id: "req-2", title: "另一条需求", stage: "build", tasks: [{ id: "t-1", title: "同名任务", status: "todo" }] }],
   });
   await runCli(cwd, ["dispatch", "req-1", "t-1"]);
   await runCli(cwd, ["dispatch", "req-2", "t-1"]);
@@ -408,7 +408,7 @@ test("收尾被用户挡住：暂存区里已有改动时什么都不碰，退�
 
 test("降级路径：不是 git 仓库时，任务由 patch 记为进行中、由 subagent 实现、未隔离", async (t) => {
   const cwd = await tempProject(t, "happy-code-dispatch-");
-  await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "implement", tasks: [{ id: "t-1", title: "搭建列表", status: "todo" }] }] });
+  await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "build", tasks: [{ id: "t-1", title: "搭建列表", status: "todo" }] }] });
 
   await runPatch(cwd, { requirements: [{ id: "req-1", tasks: [{ id: "t-1", status: "doing", by: "subagent", isolated: false }] }] });
 
@@ -417,7 +417,7 @@ test("降级路径：不是 git 仓库时，任务由 patch 记为进行中、�
 
 test("降级路径：isolated、by、redo 的取值不合法的 patch 被拒绝，且不落盘", async (t) => {
   const cwd = await tempProject(t, "happy-code-dispatch-");
-  await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "implement", tasks: [{ id: "t-1", title: "搭建列表", status: "todo" }] }] });
+  await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "build", tasks: [{ id: "t-1", title: "搭建列表", status: "todo" }] }] });
 
   for (const fields of [{ isolated: "yes" }, { by: "robot" }, { redo: "true" }]) {
     await assert.rejects(runPatch(cwd, { requirements: [{ id: "req-1", tasks: [{ id: "t-1", ...fields }] }] }), new RegExp(`t-1: ${Object.keys(fields)[0]} must be`));
@@ -522,32 +522,32 @@ test("锁：命令收尾释放锁时文件被别的程序占着，命令不因�
 
 // ---- 页面缝（#19、#20）----
 
-/** A page on a requirement in Implement whose tasks are in the given states. */
-async function implementPage(t, tasks) {
+/** A page on a requirement in Build whose tasks are in the given states. */
+async function buildPage(t, tasks) {
   const ui = await openPage(t, { prefix: "happy-code-dispatch-ui-", activeId: "req-1", requirements: [
-    { id: "req-1", title: "每日习惯打卡", stage: "implement", tasks },
+    { id: "req-1", title: "每日习惯打卡", stage: "build", tasks },
   ] });
-  await ui.tabSelected("implement");
+  await ui.tabSelected("build");
   return ui;
 }
 
-const rowText = (ui, task) => ui.page.locator(`[data-impl-task="${task}"]`).textContent();
+const rowText = (ui, task) => ui.page.locator(`[data-build-task="${task}"]`).textContent();
 const SUBAGENT_DOING = { id: "t-1", title: "搭建列表", status: "doing", by: "subagent", isolated: true };
 
 test("页面 · 编排：由 subagent 实现中的任务标出执行者与独立 worktree", async (t) => {
-  const ui = await implementPage(t, [SUBAGENT_DOING]);
+  const ui = await buildPage(t, [SUBAGENT_DOING]);
 
   assert.match(await rowText(ui, "t-1"), /subagent · 实现中（独立 worktree）/);
 });
 
 test("页面 · 编排：主 agent 实现中的任务标出主 agent", async (t) => {
-  const ui = await implementPage(t, [{ id: "t-1", title: "搭建列表", status: "doing", by: "main" }]);
+  const ui = await buildPage(t, [{ id: "t-1", title: "搭建列表", status: "doing", by: "main" }]);
 
   assert.match(await rowText(ui, "t-1"), /主 agent · 实现中/);
 });
 
 test("页面 · 编排：做完的任务标出由谁完成", async (t) => {
-  const ui = await implementPage(t, [
+  const ui = await buildPage(t, [
     { id: "t-1", title: "搭建列表", status: "done", tdd: "green", by: "main" },
     { id: "t-2", title: "记录打卡", status: "done", tdd: "green", by: "subagent", isolated: true },
   ]);
@@ -559,44 +559,44 @@ test("页面 · 编排：做完的任务标出由谁完成", async (t) => {
 });
 
 test("页面 · 编排：被重做的任务有标记", async (t) => {
-  const ui = await implementPage(t, [{ id: "t-1", title: "搭建列表", status: "todo", redo: true }]);
+  const ui = await buildPage(t, [{ id: "t-1", title: "搭建列表", status: "todo", redo: true }]);
 
   assert.match(await rowText(ui, "t-1"), /subagent 失败，主 agent 重做/);
 });
 
 test("页面 · 编排：未隔离的任务标出未隔离", async (t) => {
-  const ui = await implementPage(t, [{ ...SUBAGENT_DOING, isolated: false }]);
+  const ui = await buildPage(t, [{ ...SUBAGENT_DOING, isolated: false }]);
 
   assert.match(await rowText(ui, "t-1"), /subagent · 实现中（未隔离）/);
 });
 
 test("页面 · 编排：顶栏显示并行 n / 3", async (t) => {
-  const ui = await implementPage(t, [SUBAGENT_DOING, { ...SUBAGENT_DOING, id: "t-2", title: "记录打卡" }]);
+  const ui = await buildPage(t, [SUBAGENT_DOING, { ...SUBAGENT_DOING, id: "t-2", title: "记录打卡" }]);
 
-  assert.equal(await ui.page.locator("#implement-parallel").textContent(), "并行 2 / 3");
+  assert.equal(await ui.page.locator("#build-parallel").textContent(), "并行 2 / 3");
 });
 
 test("页面 · 编排：没有 subagent 在做时不显示并行数", async (t) => {
-  const ui = await implementPage(t, [{ id: "t-1", title: "搭建列表", status: "doing", by: "main" }]);
-  const counter = ui.page.locator("#implement-parallel");
+  const ui = await buildPage(t, [{ id: "t-1", title: "搭建列表", status: "doing", by: "main" }]);
+  const counter = ui.page.locator("#build-parallel");
 
   assert.deepEqual({ present: await counter.count(), visible: await counter.isVisible() }, { present: 1, visible: false });
 });
 
 test("页面 · 编排：未隔离地做完的任务仍标出未隔离", async (t) => {
-  const ui = await implementPage(t, [{ id: "t-1", title: "搭建列表", status: "done", tdd: "green", by: "subagent", isolated: false }]);
+  const ui = await buildPage(t, [{ id: "t-1", title: "搭建列表", status: "done", tdd: "green", by: "subagent", isolated: false }]);
 
   assert.match(await rowText(ui, "t-1"), /由 subagent （未隔离）完成/);
 });
 
 test("页面 · 编排：重做完的任务仍带着重做标记", async (t) => {
-  const ui = await implementPage(t, [{ id: "t-1", title: "搭建列表", status: "done", tdd: "green", by: "main", redo: true }]);
+  const ui = await buildPage(t, [{ id: "t-1", title: "搭建列表", status: "done", tdd: "green", by: "main", redo: true }]);
 
   assert.match(await rowText(ui, "t-1"), /subagent 失败，主 agent 重做/);
 });
 
 test("页面 · 编排：几个 subagent 同时在做时，每个在做的任务都标为正在执行", async (t) => {
-  const ui = await implementPage(t, [SUBAGENT_DOING, { ...SUBAGENT_DOING, id: "t-2", title: "记录打卡" }]);
+  const ui = await buildPage(t, [SUBAGENT_DOING, { ...SUBAGENT_DOING, id: "t-2", title: "记录打卡" }]);
 
-  assert.deepEqual(await ui.page.locator(".impl-row.current .now-badge").allTextContents(), ["正在执行", "正在执行"]);
+  assert.deepEqual(await ui.page.locator(".build-row.current .now-badge").allTextContents(), ["正在执行", "正在执行"]);
 });

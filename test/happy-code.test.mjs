@@ -52,7 +52,7 @@ test("左栏：新建的需求成为当前需求，停在 Grilling 阶段", asyn
   );
 });
 
-test("七阶段工作台：Grilling 逐轮作答与采纳推荐、共识后生成 PRD；PRD、Design、Spec 批准；Plan 的文档与任务清单；Implement 的顺序与否决；Review 双轴报告、返工与通过即完成", async (t) => {
+test("七阶段工作台：Grilling 逐轮作答与采纳推荐、共识后生成 PRD；PRD、Design、Spec 批准；Plan 的文档与任务清单；Build 的顺序与否决；Review 的五维度报告、返工与通过即完成", async (t) => {
   const ui = await startBrowser(t, "happy-code-ui-");
   const { cwd, page, pageErrors, startWait, expectPageEvent, tabSelected } = ui;
   try {
@@ -244,7 +244,7 @@ test("七阶段工作台：Grilling 逐轮作答与采纳推荐、共识后生�
       }],
     });
     await tabSelected("plan");
-    assert.equal(await page.locator("#doc-approve").textContent(), "批准 Plan 并进入 Implement");
+    assert.equal(await page.locator("#doc-approve").textContent(), "批准 Plan 并进入 Build");
     assert.equal(await page.locator("#doc-preview h2").first().textContent(), "概览");
     assert.equal(await page.locator("#plan-tasks [data-task-id]").count(), 3);
     assert.equal(await page.locator('#plan-tasks [data-task-id="t-1"] [data-task-field="acceptance"]').inputValue(), "能存下一条打卡\n能读回当天的打卡");
@@ -252,7 +252,7 @@ test("七阶段工作台：Grilling 逐轮作答与采纳推荐、共识后生�
     assert.equal(await page.locator('#plan-tasks [data-task-id="t-2"] .dep-input').inputValue(), "t-1");
     assert.match(await page.locator('#plan-tasks [data-task-id="t-3"]').textContent(), /缺验收标准/);
     assert.doesNotMatch(await page.locator('#plan-tasks [data-task-id="t-1"]').textContent(), /缺验收标准/);
-    // 状态由 Implement 推进：每行只有规模一个下拉
+    // 状态由 Build 推进：每行只有规模一个下拉
     assert.equal(await page.locator('#plan-tasks [data-task-id="t-1"] select').count(), 1);
 
     // 输入期间状态变了（Agent 改了别处）：清单不重建，焦点和输入都在
@@ -302,12 +302,12 @@ test("七阶段工作台：Grilling 逐轮作答与采纳推荐、共识后生�
       { kind: "stage.approve", stage: "plan", tasks: 3, content: "string" },
     );
 
-    // 5. Implement：执行顺序按依赖排列，当前任务高亮，后面 waiting 的任务写明在等谁
+    // 5. Build：执行顺序按依赖排列，当前任务高亮，后面 waiting 的任务写明在等谁
     await runPatch(cwd, {
       agent: { status: "working", handled: approvedPlan.seq, message: "正在按依赖顺序实现" },
       requirements: [{
         id: "req-1",
-        stage: "implement",
+        stage: "build",
         tasks: [
           { id: "t-1", status: "done", tdd: "green" },
           { id: "t-2", status: "doing", tdd: "red" },
@@ -316,37 +316,37 @@ test("七阶段工作台：Grilling 逐轮作答与采纳推荐、共识后生�
         suite: { command: "npm test", passed: 12, failed: 0 },
       }],
     });
-    await tabSelected("implement");
+    await tabSelected("build");
     assert.deepEqual(
-      await page.evaluate(() => [...document.querySelectorAll("[data-impl-task]")].map((/** @type {Element} */ node) => node.getAttribute("data-impl-task"))),
+      await page.evaluate(() => [...document.querySelectorAll("[data-build-task]")].map((/** @type {Element} */ node) => node.getAttribute("data-build-task"))),
       ["t-1", "t-2", "t-3"],
     );
-    assert.equal(await page.locator('[data-impl-task="t-1"]').getAttribute("class"), "impl-row done");
-    assert.equal(await page.locator('[data-impl-task="t-2"]').getAttribute("class"), "impl-row current");
-    assert.match(await page.locator('[data-impl-task="t-2"]').textContent(), /正在执行/);
-    assert.match(await page.locator('[data-impl-task="t-2"] .impl-meta').textContent(), /依赖：t-1/);
-    assert.match(await page.locator('[data-impl-task="t-3"] .impl-meta').textContent(), /等待：t-2/);
-    // 进 Implement 不再过审阅清单的门禁
+    assert.equal(await page.locator('[data-build-task="t-1"]').getAttribute("class"), "build-row done");
+    assert.equal(await page.locator('[data-build-task="t-2"]').getAttribute("class"), "build-row current");
+    assert.match(await page.locator('[data-build-task="t-2"]').textContent(), /正在执行/);
+    assert.match(await page.locator('[data-build-task="t-2"] .build-meta').textContent(), /依赖：t-1/);
+    assert.match(await page.locator('[data-build-task="t-3"] .build-meta').textContent(), /等待：t-2/);
+    // 进 Build 不再过审阅清单的门禁
     assert.equal(await page.locator("#gate-checklist").count(), 0);
-    assert.equal(await page.locator("#implement-suite").textContent(), "完整测试（npm test）：12 通过 / 0 失败");
-    assert.match(await page.locator("#implement-progress").textContent(), /已完成 1 \/ 共 3 项/);
-    assert.equal(await page.locator('[data-tab="implement"]').getAttribute("data-is-stage"), "true");
-    assert.equal((await show(cwd, "req-1")).stage, "implement");
+    assert.equal(await page.locator("#build-suite").textContent(), "完整测试（npm test）：12 通过 / 0 失败");
+    assert.match(await page.locator("#build-progress").textContent(), /已完成 1 \/ 共 3 项/);
+    assert.equal(await page.locator('[data-tab="build"]').getAttribute("data-is-stage"), "true");
+    assert.equal((await show(cwd, "req-1")).stage, "build");
 
-    // “不适用”可以在 Implement 里被否决
+    // “不适用”可以在 Build 里被否决
     const vetoed = await expectPageEvent('[data-veto-task="t-3"]', () => page.click('[data-veto-task="t-3"]'));
-    assert.deepEqual({ kind: vetoed.kind, taskId: vetoed.taskId, stage: vetoed.stage }, { kind: "task.veto", taskId: "t-3", stage: "implement" });
+    assert.deepEqual({ kind: vetoed.kind, taskId: vetoed.taskId, stage: vetoed.stage }, { kind: "task.veto", taskId: "t-3", stage: "build" });
 
     // 用户在执行期间留言
-    await page.fill("#implement-reply", "存储先做导出");
-    const implNote = await expectPageEvent("#implement-send", () => page.click("#implement-send"));
-    assert.equal(implNote.kind, "stage.send");
-    assert.equal(implNote.stage, "implement");
-    assert.equal(implNote.text, "存储先做导出");
+    await page.fill("#build-reply", "存储先做导出");
+    const buildNote = await expectPageEvent("#build-send", () => page.click("#build-send"));
+    assert.equal(buildNote.kind, "stage.send");
+    assert.equal(buildNote.stage, "build");
+    assert.equal(buildNote.text, "存储先做导出");
 
-    // 6. Review：Standards 与 Spec 两个轴的报告，用户逐条勾选认可的发现在
+    // 6. Review：按 code-reviewer 写的报告，有结论、概述与按严重程度的分区；用户逐条勾选认可的发现在
     await runPatch(cwd, {
-      agent: { status: "waiting", handled: implNote.seq, message: "双轴审查报告已提交，请在 6. Review 决定" },
+      agent: { status: "waiting", handled: buildNote.seq, message: "审查报告已提交，请在 6. Review 决定" },
       requirements: [{
         id: "req-1",
         stage: "review",
@@ -354,8 +354,14 @@ test("七阶段工作台：Grilling 逐轮作答与采纳推荐、共识后生�
         reviews: [{
           reviewer: "subagent",
           fixedPoint: "9d2f4a1",
-          standards: { summary: "一处判断建议。", findings: [{ category: "judgement", severity: "low", title: "存储函数名不达意", detail: "可能的 Mysterious Name：`do(x)`。", file: "src/store.mjs", agentNote: { stance: "disputed", text: "GLOSSARY.md 里有这个名字。" } }] },
-          spec: { summary: "离线打卡缺失。", findings: [{ category: "missing", severity: "high", title: "离线打卡未实现", detail: "Spec：As a user, I want to check in offline.", taskIds: ["t-2"], agentNote: { stance: "agree", text: "已复现：离线时没有任何反馈。" } }] },
+          verdict: "REQUEST CHANGES",
+          overview: "离线打卡缺失，其余实现清晰。",
+          findings: [
+            { severity: "critical", dimension: "correctness", title: "离线打卡未实现", detail: "Spec：As a user, I want to check in offline.", file: "src/checkin.mjs:41", taskIds: ["t-2"], agentNote: { stance: "agree", text: "已复现：离线时没有任何反馈。" } },
+            { severity: "suggestion", dimension: "readability", title: "存储函数名不达意", detail: "可能的 Mysterious Name：`do(x)`。", file: "src/store.mjs", agentNote: { stance: "disputed", text: "GLOSSARY.md 里有这个名字。" } },
+          ],
+          wellDone: ["每个任务都有对应的行为测试。"],
+          verification: { testsReviewed: true, buildVerified: true, securityChecked: true, notes: "全量套件 41/41。" },
         }],
       }],
     });
@@ -364,27 +370,27 @@ test("七阶段工作台：Grilling 逐轮作答与采纳推荐、共识后生�
     assert.equal(await page.locator("#review-list input[data-finding]").count(), 2);
     assert.equal(await page.locator("#review-list input[data-finding]:checked").count(), 2);
     assert.deepEqual(
-      await page.locator("#review-list .axis").evaluateAll((axes) => axes.map((/** @type {HTMLElement} */ axis) => axis.dataset.axis)),
-      ["standards", "spec"],
+      await page.locator("#review-list .level").evaluateAll((levels) => levels.map((/** @type {HTMLElement} */ level) => level.dataset.severity)),
+      ["critical", "important", "suggestion"],
     );
-    assert.match(await page.locator('[data-finding-id="R-001-2"]').textContent(), /涉及任务：t-2/);
-    // 用户只认可 Spec 轴的那条
-    await page.click('#review-list input[data-finding="R-001-1"]');
+    assert.match(await page.locator('[data-finding-id="R-001-1"]').textContent(), /涉及任务：t-2/);
+    // 用户只认可严重（critical）分区里的那条
+    await page.click('#review-list input[data-finding="R-001-2"]');
     await page.fill("#review-note", "先把离线打卡补上");
     const rework = await expectPageEvent("#review-rework", () => page.click("#review-rework"));
     assert.equal(rework.kind, "review.decide");
     assert.equal(rework.action, "rework");
-    assert.deepEqual(rework.findingIds, ["R-001-2"]);
+    assert.deepEqual(rework.findingIds, ["R-001-1"]);
     assert.equal(rework.text, "先把离线打卡补上");
 
-    // Agent 记下决定、追加任务回 Implement，做完后再交一份新报告
+    // Agent 记下决定、追加任务回 Build，做完后再交一份新报告
     await runPatch(cwd, {
       agent: { status: "working", handled: rework.seq },
       requirements: [{
         id: "req-1",
-        stage: "implement",
+        stage: "build",
         reviews: [{ id: "R-001", decision: { action: "rework", findingIds: rework.findingIds } }],
-        tasks: [{ id: "t-4", title: "离线打卡", detail: "离线时也能记下打卡。", acceptance: ["断网后打卡成功"], verify: ["node --test test/checkin.test.mjs"], size: "S", seam: "打卡", dependsOn: ["t-2"], note: "来自审查 R-001-2" }],
+        tasks: [{ id: "t-4", title: "离线打卡", detail: "离线时也能记下打卡。", acceptance: ["断网后打卡成功"], verify: ["node --test test/checkin.test.mjs"], size: "S", seam: "打卡", dependsOn: ["t-2"], note: "来自审查 R-001-1" }],
       }],
     });
     await runPatch(cwd, {
@@ -393,7 +399,7 @@ test("七阶段工作台：Grilling 逐轮作答与采纳推荐、共识后生�
         id: "req-1",
         stage: "review",
         tasks: [{ id: "t-2", status: "done", tdd: "green" }, { id: "t-3", status: "done", tdd: "green" }, { id: "t-4", status: "done", tdd: "green" }],
-        reviews: [{ standards: { findings: [] }, spec: { findings: [] } }],
+        reviews: [{ verdict: "APPROVE", overview: "离线打卡补上了。", findings: [] }],
       }],
     });
     await page.waitForSelector('[data-report-id="R-002"]');
@@ -592,8 +598,8 @@ test("审查报告只能追加；已有报告只接受用户的决定；阶段�
   await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "plan", tasks: [{ id: "T-001", title: "打卡", status: "done", tdd: "green" }] }] });
 
   await assert.rejects(
-    runPatch(cwd, { requirements: [{ id: "req-1", stage: "review", reviews: [{ summary: "没有轴" }] }] }),
-    /Review R-001 needs a standards.findings array and a spec.findings array/,
+    runPatch(cwd, { requirements: [{ id: "req-1", stage: "review", reviews: [{ summary: "没有发现" }] }] }),
+    /Review R-001 needs a findings array/,
   );
   await runPatch(cwd, {
     requirements: [{
@@ -601,30 +607,30 @@ test("审查报告只能追加；已有报告只接受用户的决定；阶段�
       stage: "review",
       reviews: [{
         fixedPoint: "a1b2c3",
-        standards: { findings: [
-          { category: "violation", severity: "high", title: "没有测试", detail: "CONTRIBUTING.md：每个任务先写测试。" },
-          { category: "judgement", title: "函数太长", detail: "可能的 Long Function。" },
-        ] },
-        spec: { findings: [{ category: "creep", title: "多了导出", detail: "Spec 的 Out of Scope 列了导出。" }] },
+        verdict: "REQUEST CHANGES",
+        findings: [
+          { severity: "critical", dimension: "correctness", title: "没有测试", detail: "CONTRIBUTING.md：每个任务先写测试。" },
+          { severity: "important", dimension: "readability", title: "函数太长", detail: "可能的 Long Function。" },
+          { severity: "suggestion", dimension: "correctness", title: "多了导出", detail: "Spec 的 Out of Scope 列了导出。" },
+        ],
       }],
     }],
   });
   const reviewed = await show(cwd, "req-1");
   assert.equal(reviewed.reviews[0].id, "R-001");
-  assert.deepEqual(reviewed.reviews[0].standards.findings.map((/** @type {{id: string, severity: string}} */ f) => [f.id, f.severity]), [["R-001-1", "high"], ["R-001-2", "medium"]]);
-  assert.deepEqual(reviewed.reviews[0].spec.findings.map((/** @type {{id: string}} */ f) => f.id), ["R-001-3"]);
+  assert.deepEqual(reviewed.reviews[0].findings.map((/** @type {{id: string, severity: string}} */ f) => [f.id, f.severity]), [["R-001-1", "critical"], ["R-001-2", "important"], ["R-001-3", "suggestion"]]);
   await assert.rejects(
     runPatch(cwd, { requirements: [{ id: "req-1", reviews: [{ id: "R-001", summary: "改写报告" }] }] }),
     /Only a decision \{ action: "rework" \| "pass", findingIds: \[\.\.\.] \} may be merged into report R-001/,
   );
   await runPatch(cwd, { requirements: [{ id: "req-1", reviews: [{ id: "R-001", decision: { action: "pass", findingIds: [] } }] }] });
   const decided = await show(cwd, "req-1");
-  assert.deepEqual([decided.reviews[0].decision.action, decided.reviews[0].standards.findings.length, decided.reviews[0].spec.findings[0].category], ["pass", 2, "creep"]);
+  assert.deepEqual([decided.reviews[0].decision.action, decided.reviews[0].findings.length, decided.reviews[0].findings[2].dimension], ["pass", 3, "correctness"]);
   // 记下的只是决定：通过之后进入 done 是 Agent 的事
   assert.equal(decided.stage, "review");
 
   // Retired stages are no longer a place a requirement can be.
-  await assert.rejects(runPatch(cwd, { requirements: [{ id: "req-1", stage: "tasks" }] }), /unknown stage "tasks". Stages: grill, prd, design, spec, plan, implement, review, done/);
+  await assert.rejects(runPatch(cwd, { requirements: [{ id: "req-1", stage: "tasks" }] }), /unknown stage "tasks". Stages: grill, prd, design, spec, plan, build, review, done/);
   await assert.rejects(runPatch(cwd, { requirements: [{ id: "req-1", stage: "converge" }] }), /unknown stage "converge"/);
   await assert.rejects(runPatch(cwd, { requirements: [{ id: "req-1", questions: [{ id: "q1", title: "依赖不存在的问题", deps: ["q9"] }] }] }), /Question q1: deps must list ids of questions in this requirement/);
 });
@@ -638,7 +644,10 @@ test("对话里用户的发言由服务端从事件生成", async (t) => {
     { kind: "grill.send", id: "req-1", stage: "grill", answers: [{ id: "q1", option: "A", text: "加上每周复盘" }, { id: "q2", accept: true }] },
     { kind: "grill.finish", id: "req-1", stage: "grill", answers: [] },
     { kind: "stage.approve", id: "req-1", stage: "plan", tasks: [], text: "" },
-    { kind: "task.veto", id: "req-1", stage: "implement", taskId: "t-1", text: "否决「不适用」：请先写测试" },
+    { kind: "task.veto", id: "req-1", stage: "build", taskId: "t-1", text: "否决「不适用」：请先写测试" },
+    { kind: "build.start", id: "req-1", stage: "build" },
+    // 阶段还叫 Implement 时，旧版页面点「开始实现」发出的事件
+    { kind: "implement.start", id: "req-1", stage: "implement" },
     { kind: "review.decide", id: "req-1", stage: "review", action: "rework", findingIds: ["R-001-1", "R-001-2"] },
     { kind: "review.decide", id: "req-1", stage: "review", action: "pass", findingIds: [] },
     // 全局设置不属于任何一条需求：Agent 收得到，对话里没有
@@ -649,7 +658,7 @@ test("对话里用户的发言由服务端从事件生成", async (t) => {
   const state = await fetchState(server.url);
   assert.deepEqual(
     state.requirements[0].thread.filter((/** @type {{who: string}} */ item) => item.who === "user").map((/** @type {{text: string}} */ item) => item.text),
-    ["已作答 Q1 A：加上每周复盘；Q2 采纳推荐", "结束访谈", "已批准「Plan」", "否决「不适用」：请先写测试", "审查结论：要改（2 条发现）", "审查结论：通过，完成"],
+    ["已作答 Q1 A：加上每周复盘；Q2 采纳推荐", "结束访谈", "已批准「Plan」", "否决「不适用」：请先写测试", "开始实现", "开始实现", "审查结论：要改（2 条发现）", "审查结论：通过，完成"],
   );
 });
 
@@ -685,18 +694,18 @@ test("旧版数据读取时自动迁移：requirement 与 tasks 阶段、收敛�
     assert.equal("checklist" in first, false);
     // The task list is the Plan's now.
     assert.equal((await show(cwd, "req-2")).stage, "plan");
-    // Converged needs nothing more; a loop that never converged goes back to Implement, where Review follows.
-    assert.deepEqual([(await show(cwd, "req-3")).stage, (await show(cwd, "req-4")).stage], ["done", "implement"]);
+    // Converged needs nothing more; a loop that never converged goes back to Build, where Review follows.
+    assert.deepEqual([(await show(cwd, "req-3")).stage, (await show(cwd, "req-4")).stage], ["done", "build"]);
     assert.equal("convergeReports" in (await show(cwd, "req-4")), false);
     assert.equal("loopApproval" in (await show(cwd, "req-4")), false);
-    // A report written before there were two axes was a review against the Spec.
+    // A report written before there were two axes was a review against the Spec, so its finding is about correctness.
     const report = (await show(cwd, "req-5")).reviews[0];
-    assert.deepEqual([report.standards.findings.length, report.spec.findings.map((/** @type {{id: string}} */ f) => f.id)], [0, ["R-001-1"]]);
+    assert.deepEqual([report.verdict, report.findings.map((/** @type {{id: string, severity: string, dimension: string}} */ f) => [f.id, f.severity, f.dimension])], [undefined, [["R-001-1", "critical", "correctness"]]]);
 
     // 下一次写入把迁移结果落盘
     await runPatch(cwd, { agent: { handled: 0 } });
     const saved = JSON.parse(await readFile(stateFile, "utf8"));
-    assert.deepEqual(saved.requirements.map((/** @type {{stage: string}} */ req) => req.stage), ["prd", "plan", "done", "implement", "review"]);
+    assert.deepEqual(saved.requirements.map((/** @type {{stage: string}} */ req) => req.stage), ["prd", "plan", "done", "build", "review"]);
     assert.equal(JSON.stringify(saved).includes("checklist"), false);
     assert.equal(JSON.stringify(saved).includes("convergeReports"), false);
     assert.equal("requirement" in saved.requirements[0], false);
