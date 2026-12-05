@@ -4,5 +4,5 @@ artifacts/
 *.log
 .DS_Store
 
-# Per-project data of the happy-code skill
-.happy-code/
+# Per-project data of the happy-coding skill
+.happy-coding/

@@ -955,7 +955,7 @@ async function withLock(dataDir, critical) {
       }
       if (Date.now() > deadline) {
         const who = Number.isInteger(holder) ? ` (pid ${holder})` : "";
-        throw new CommandError(`Another happy-code command${who} is writing ${dataDir}: wait for it and run this again`, 1);
+        throw new CommandError(`Another happy-coding command${who} is writing ${dataDir}: wait for it and run this again`, 1);
       }
       await delay(50);
     }
@@ -1077,7 +1077,7 @@ async function dispatch(dataDir, reqId, taskId) {
   }
   const waiting = (task.dependsOn || []).filter((dep) => req.tasks.find((t) => t.id === dep)?.status !== "done");
   if (waiting.length) throw new CommandError(`Task ${taskId} waits for ${waiting.join(", ")} to be done`);
-  const branch = `happy-code/${reqId}/${taskId}`;
+  const branch = `happy-coding/${reqId}/${taskId}`;
   const worktree = join(dataDir, "worktrees", `${reqId}-${taskId}`);
   await assertGitProject(dirname(dataDir));
   const root = await repoRoot(dirname(dataDir));
@@ -1158,7 +1158,7 @@ async function fail(dataDir, reqId, taskId) {
   const project = dirname(dataDir);
   taskOf(requirementOf(await readState(dataDir), reqId), taskId);
   const root = await repoRoot(project).catch(() => project);
-  await dropWorktree(root, join(dataDir, "worktrees", `${reqId}-${taskId}`), `happy-code/${reqId}/${taskId}`);
+  await dropWorktree(root, join(dataDir, "worktrees", `${reqId}-${taskId}`), `happy-coding/${reqId}/${taskId}`);
   await patchState(dataDir, { requirements: [{ id: reqId, tasks: [{ id: taskId, status: "todo", redo: true, by: null, isolated: null, worktree: null }] }] });
   console.log(JSON.stringify({ ok: true, task: taskId, redo: true }));
 }
@@ -1265,10 +1265,28 @@ function opt(args, flag) {
   return i === -1 ? undefined : args[i + 1];
 }
 
+/**
+ * Where a project keeps the skill's data: the directory `--dir` names, or `.happy-coding` at the
+ * project's root. A project that used the skill while it was called happy-code has `.happy-code`
+ * instead: the first command after the rename moves it, once, so that nothing the user made is
+ * left behind. A project that has both keeps the new one.
+ * @param {string | undefined} given @returns {Promise<string>}
+ */
+async function dataDirOf(given) {
+  if (given) return given;
+  const dir = join(process.cwd(), ".happy-coding");
+  const before = join(process.cwd(), ".happy-code");
+  if (!existsSync(dir) && existsSync(before)) {
+    // A command that started at the same moment may have moved it first.
+    await rename(before, dir).catch((/** @type {any} */ err) => { if (err?.code !== "ENOENT") throw err; });
+  }
+  return dir;
+}
+
 const [cmd = "help", ...args] = process.argv.slice(2);
-const dataDir = opt(args, "--dir") || join(process.cwd(), ".happy-code");
 
 try {
+  const dataDir = await dataDirOf(opt(args, "--dir"));
   if (cmd === "serve") {
     const port = Number(opt(args, "--port") || 0);
     const running = await startServer(dataDir, port);

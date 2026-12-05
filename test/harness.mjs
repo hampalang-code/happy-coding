@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 
-export const serverScript = fileURLToPath(new URL("../skills/happy-code/server.mjs", import.meta.url));
+export const serverScript = fileURLToPath(new URL("../skills/happy-coding/server.mjs", import.meta.url));
 
 /**
  * What a test still has to stop, last-started first. A test gets a single `after` hook here and
@@ -104,11 +104,11 @@ export const runGit = (cwd, args) => run("git", args, cwd);
 export async function gitProject(t, prefix) {
   const cwd = await tempProject(t, prefix);
   await runGit(cwd, ["init", "-b", "main"]);
-  await runGit(cwd, ["config", "user.name", "happy-code test"]);
-  await runGit(cwd, ["config", "user.email", "happy-code@example.invalid"]);
+  await runGit(cwd, ["config", "user.name", "happy-coding test"]);
+  await runGit(cwd, ["config", "user.email", "happy-coding@example.invalid"]);
   // The repository states its own line endings, so a checkout does not depend on the machine's git config.
   await runGit(cwd, ["config", "core.autocrlf", "false"]);
-  await writeFile(join(cwd, ".gitignore"), ".happy-code/\n", "utf8");
+  await writeFile(join(cwd, ".gitignore"), ".happy-coding/\n", "utf8");
   await writeFile(join(cwd, "app.txt"), "v1\n", "utf8");
   await runGit(cwd, ["add", "."]);
   await runGit(cwd, ["-c", "commit.gpgsign=false", "commit", "-m", "init"]);
@@ -262,7 +262,7 @@ export async function startBrowser(t, prefix) {
     open: () => page.goto(server.url, { waitUntil: "networkidle" }),
     /** What the page showed when a step went wrong: call it from a catch block, before rethrowing. */
     async diagnose() {
-      await page.screenshot({ path: join(tmpdir(), "happy-code-fail.png") }).catch(() => {});
+      await page.screenshot({ path: join(tmpdir(), "happy-coding-fail.png") }).catch(() => {});
       console.error("toast:", await page.locator("#toast").textContent().catch(() => "?"), "| stage:", await page.locator("#detail-stage").textContent().catch(() => "?"));
       console.error("agent:", await page.locator("#agent-status-msg").textContent().catch(() => "?"), "| pageErrors:", JSON.stringify(pageErrors));
       console.error("dialogs:", JSON.stringify(harness.dialogs));

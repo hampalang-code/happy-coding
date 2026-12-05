@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,7 +9,7 @@ import { fetchState, postEvent, runCli, runPatch, serverScript, show, startBrows
 
 /** A page on an empty project: the left pane starts with nothing in it. */
 async function emptyProjectPage(t) {
-  const ui = await startBrowser(t, "happy-code-left-pane-");
+  const ui = await startBrowser(t, "happy-coding-left-pane-");
   await runPatch(ui.cwd, { project: "个人成长系统", requirements: [] });
   await ui.open();
   return ui;
@@ -53,7 +54,7 @@ test("左栏：新建的需求成为当前需求，停在 Grilling 阶段", asyn
 });
 
 test("七阶段工作台：Grilling 逐轮作答与采纳推荐、共识后生成 PRD；Design 访谈确认后才生成技术设计；PRD、Design、Spec 批准；Plan 的文档与任务清单；Build 的顺序与否决；Review 的五维度报告、返工与通过即完成", async (t) => {
-  const ui = await startBrowser(t, "happy-code-ui-");
+  const ui = await startBrowser(t, "happy-coding-ui-");
   const { cwd, page, pageErrors, startWait, expectPageEvent, tabSelected } = ui;
   try {
     const patched = await runPatch(cwd, {
@@ -457,8 +458,8 @@ test("七阶段工作台：Grilling 逐轮作答与采纳推荐、共识后生�
 });
 
 test("任务只有在测试通过，或写明原因的“不适用”后才能标记已完成；被拒绝的 patch 不落盘", async () => {
-  const cwd = await mkdtemp(join(tmpdir(), "happy-code-gate-"));
-  const stateFile = join(cwd, ".happy-code", "state.json");
+  const cwd = await mkdtemp(join(tmpdir(), "happy-coding-gate-"));
+  const stateFile = join(cwd, ".happy-coding", "state.json");
   const task = { id: "T-001", title: "结算接口", status: "done" };
   try {
     await assert.rejects(
@@ -500,8 +501,8 @@ test("任务只有在测试通过，或写明原因的“不适用”后才能�
 });
 
 test("任务按 id 合并：局部更新不丢字段，可追加、可删除；依赖不存在或成环的 patch 被拒绝且不落盘", async () => {
-  const cwd = await mkdtemp(join(tmpdir(), "happy-code-deps-"));
-  const stateFile = join(cwd, ".happy-code", "state.json");
+  const cwd = await mkdtemp(join(tmpdir(), "happy-coding-deps-"));
+  const stateFile = join(cwd, ".happy-coding", "state.json");
   try {
     await runPatch(cwd, {
       requirements: [{
@@ -569,8 +570,8 @@ test("任务按 id 合并：局部更新不丢字段，可追加、可删除；�
 });
 
 test("任务带着计划模板的字段按 id 合并；规模只能是 XS、S、M 或 L，更大的任务要继续拆", async () => {
-  const cwd = await mkdtemp(join(tmpdir(), "happy-code-plan-fields-"));
-  const stateFile = join(cwd, ".happy-code", "state.json");
+  const cwd = await mkdtemp(join(tmpdir(), "happy-coding-plan-fields-"));
+  const stateFile = join(cwd, ".happy-coding", "state.json");
   const planned = {
     id: "T-001",
     title: "用户可以注册",
@@ -621,7 +622,7 @@ test("任务带着计划模板的字段按 id 合并；规模只能是 XS、S、
 });
 
 test("审查报告只能追加；已有报告只接受用户的决定；阶段由 Agent 来推进", async (t) => {
-  const cwd = await tempProject(t, "happy-code-review-history-");
+  const cwd = await tempProject(t, "happy-coding-review-history-");
   await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "plan", tasks: [{ id: "T-001", title: "打卡", status: "done", tdd: "green" }] }] });
 
   await assert.rejects(
@@ -663,7 +664,7 @@ test("审查报告只能追加；已有报告只接受用户的决定；阶段�
 });
 
 test("对话里用户的发言由服务端从事件生成", async (t) => {
-  const cwd = await tempProject(t, "happy-code-thread-");
+  const cwd = await tempProject(t, "happy-coding-thread-");
   await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "plan", tasks: [{ id: "t-1", title: "打卡", status: "todo" }] }] });
   const server = await startProjectServer(cwd, t);
 
@@ -690,8 +691,8 @@ test("对话里用户的发言由服务端从事件生成", async (t) => {
 });
 
 test("旧版数据读取时自动迁移：requirement 与 tasks 阶段、收敛循环、单列表的审查报告", async () => {
-  const cwd = await mkdtemp(join(tmpdir(), "happy-code-legacy-"));
-  const stateFile = join(cwd, ".happy-code", "state.json");
+  const cwd = await mkdtemp(join(tmpdir(), "happy-coding-legacy-"));
+  const stateFile = join(cwd, ".happy-coding", "state.json");
   /** A requirement as an older version saved it, at that stage. */
   const old = (id, stage, extra = {}) => ({
     id, title: `旧需求 ${id}`, stage, prd: "## 目标", design: "## 设计", spec: "", plan: "", questions: [],
@@ -700,7 +701,7 @@ test("旧版数据读取时自动迁移：requirement 与 tasks 阶段、收敛�
     reviews: [], convergeReports: [], thread: [], ...extra,
   });
   try {
-    await mkdir(join(cwd, ".happy-code"), { recursive: true });
+    await mkdir(join(cwd, ".happy-coding"), { recursive: true });
     await writeFile(stateFile, JSON.stringify({
       project: "旧项目",
       agent: { status: "idle", message: "", handled: 0, since: "2026-01-01T00:00:00.000Z" },
@@ -741,9 +742,48 @@ test("旧版数据读取时自动迁移：requirement 与 tasks 阶段、收敛�
   }
 });
 
+// ---- 数据目录 ----
+
+/** A data directory in the project holding one requirement, as the skill saves it. */
+async function writeDataDir(cwd, dir, title) {
+  await mkdir(join(cwd, dir), { recursive: true });
+  await writeFile(join(cwd, dir, "state.json"), JSON.stringify({
+    project: "旧项目",
+    agent: { status: "idle", message: "", handled: 0, since: "2026-01-01T00:00:00.000Z" },
+    activeId: "req-1",
+    requirements: [{ id: "req-1", title, stage: "plan", prd: "## 目标", design: "", spec: "", plan: "", questions: [], tasks: [], reviews: [], thread: [] }],
+  }), "utf8");
+}
+
+test("数据目录：skill 还叫 happy-code 时存下的数据，第一条命令就把它搬到 .happy-coding", async (t) => {
+  const cwd = await tempProject(t, "happy-coding-data-dir-");
+  await writeDataDir(cwd, ".happy-code", "旧需求");
+
+  const req = await show(cwd, "req-1");
+
+  assert.deepEqual([req.title, existsSync(join(cwd, ".happy-coding", "state.json")), existsSync(join(cwd, ".happy-code"))], ["旧需求", true, false]);
+});
+
+test("数据目录：已经有 .happy-coding 的项目不碰旧的 .happy-code，以新的为准", async (t) => {
+  const cwd = await tempProject(t, "happy-coding-data-dir-");
+  await writeDataDir(cwd, ".happy-code", "旧需求");
+  await writeDataDir(cwd, ".happy-coding", "新需求");
+
+  assert.deepEqual([(await show(cwd, "req-1")).title, existsSync(join(cwd, ".happy-code", "state.json"))], ["新需求", true]);
+});
+
+test("数据目录：用 --dir 指定目录时，不去搬 .happy-code", async (t) => {
+  const cwd = await tempProject(t, "happy-coding-data-dir-");
+  await writeDataDir(cwd, ".happy-code", "旧需求");
+
+  await assert.rejects(runCli(cwd, ["show", "req-1", "--dir", join(cwd, "elsewhere")]), /No requirement req-1/);
+
+  assert.deepEqual([existsSync(join(cwd, ".happy-code", "state.json")), existsSync(join(cwd, ".happy-coding"))], [true, false]);
+});
+
 test("ensure 复用同一版本的服务；server.mjs 更新后替换旧进程，而不是继续运行旧代码", async () => {
-  const cwd = await mkdtemp(join(tmpdir(), "happy-code-project-"));
-  const skillDir = await mkdtemp(join(tmpdir(), "happy-code-skill-"));
+  const cwd = await mkdtemp(join(tmpdir(), "happy-coding-project-"));
+  const skillDir = await mkdtemp(join(tmpdir(), "happy-coding-skill-"));
   const skillRoot = dirname(serverScript);
   const script = join(skillDir, "server.mjs");
   const spawned = [];

@@ -1,24 +1,24 @@
 ---
-name: happy-code
+name: happy-coding
 description: Local-first Agent ↔ HTML live collaboration workbench. Walks a requirement through seven stages — Grilling (design-tree interview), detailed PRD, engineering Design (behind a second design-tree interview, confirmed before it is written), to-spec Spec, Plan (phased task breakdown), TDD Build, and five-dimension Review (code-reviewer — correctness, readability, architecture, security, performance) — with global top-bar settings for executor and manual/auto start. Runs per-project with zero install and zero backend dependencies.
 ---
 
-# happy-code
+# happy-coding
 
 `$SKILL` is the folder holding this file. Everything is plain Node.js with **zero install** and
 **per-project data**:
 
-- `<project>/.happy-code/state.json` — **yours alone**: only your `patch` writes it. Until you
+- `<project>/.happy-coding/state.json` — **yours alone**: only your `patch` writes it. Until you
   have handled the page's events, it already carries their edits (see "Page data rules").
-- `<project>/.happy-code/events.jsonl` — **the HTML page's alone** (one JSON line per user action).
+- `<project>/.happy-coding/events.jsonl` — **the HTML page's alone** (one JSON line per user action).
 
-If the project uses git, make sure `.happy-code/` is ignored before the first commit.
+If the project uses git, make sure `.happy-coding/` is ignored before the first commit.
 
 ## The pipeline
 
 Each requirement walks seven stages. The page has one tab per stage, and opens the tab of the
 stage you set. Every document is Markdown in the field named in the table, and all artifacts live
-in `.happy-code/state.json` — never create external issues or `tasks/plan.md` / `tasks/todo.md`
+in `.happy-coding/state.json` — never create external issues or `tasks/plan.md` / `tasks/todo.md`
 files in the project workspace.
 
 | Tab | Stage | Field | What it is | Who moves on |
@@ -447,8 +447,8 @@ Never improvise git worktree or merge commands — the server owns them through 
 
 1. Run `node $SKILL/server.mjs dispatch <req-id> <task-id>`. It checks preconditions (stage is
    `build`, task is `todo`, `settings.executor === "subagent"`, `build.started === true`,
-   all `dependsOn` are `done`, git repo has commits), creates branch `happy-code/<req-id>/<task-id>`
-   and worktree `.happy-code/worktrees/<req-id>-<task-id>` from `HEAD`, marks the task `doing`
+   all `dependsOn` are `done`, git repo has commits), creates branch `happy-coding/<req-id>/<task-id>`
+   and worktree `.happy-coding/worktrees/<req-id>-<task-id>` from `HEAD`, marks the task `doing`
    (`by: "subagent"`, `isolated: true`), and prints `{ worktree, branch, base }`.
 2. If Design has a `## worktree 启动` section, run those commands inside `worktree`. If setup
    fails, run `node $SKILL/server.mjs fail <req-id> <task-id>` and leave the task to redo.
@@ -456,7 +456,7 @@ Never improvise git worktree or merge commands — the server owns them through 
    `verify`, `files`), relevant Spec and Design sections, outputs of completed dependencies, its
    approved test seam, the `worktree` path, and these rules — follow the red → green TDD loop
    above (no implementation-coupled/tautological/horizontal-sliced tests, run typecheck & tests),
-   touch nothing outside `worktree`, never touch `.happy-code/`, never push, commit the finished
+   touch nothing outside `worktree`, never touch `.happy-coding/`, never push, commit the finished
    change on its branch, leave `worktree` clean, and report back the test command, result, and
    commit SHA.
 4. When the subagent returns:
@@ -472,7 +472,7 @@ Never improvise git worktree or merge commands — the server owns them through 
      the merge. Nothing was touched. Stop, post a `thread` message naming the files from stderr,
      set `agent.status: "waiting"`, and `wait`. **Never run `git stash` and never commit the
      user's changes for them.**
-   - `Another happy-code command is writing` means another command holds the project lock: wait
+   - `Another happy-coding command is writing` means another command holds the project lock: wait
      for it to finish and retry.
 5. **Parallelism:** independent `subagent` tasks whose dependencies are all `done` may run in
    parallel, up to **3** at a time (or fewer if your environment caps lower). Main-agent tasks and

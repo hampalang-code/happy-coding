@@ -1,11 +1,11 @@
 {
-  "name": "happy-code",
+  "name": "happy-coding",
   "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Self-contained local-first Agent ↔ HTML requirements collaboration skill",
   "scripts": {
-    "start": "node skills/happy-code/server.mjs serve",
+    "start": "node skills/happy-coding/server.mjs serve",
     "test": "node --test test/*.test.mjs",
     "typecheck": "tsc --noEmit"
   },

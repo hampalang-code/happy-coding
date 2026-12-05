@@ -21,7 +21,7 @@ const EDITED_PRD = "## 目标\n改过的";
 
 /** A project with one requirement holding this document and task list; its page talks to `server`. */
 async function project(t) {
-  const cwd = await tempProject(t, "happy-code-page-edits-");
+  const cwd = await tempProject(t, "happy-coding-page-edits-");
   await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "plan", tasks: TASKS, prd: PRD }] });
   return { cwd, server: await startProjectServer(cwd, t) };
 }
@@ -261,7 +261,7 @@ test("页面的编辑：早于 Agent 最后一次写入的编辑，不会让需�
   const { cwd, server } = await project(t);
   await syncTasks(server, WITHOUT_T3);
   await runPatch(cwd, { requirements: [{ id: "req-1", title: "Agent 后来写的" }] });
-  const saved = JSON.parse(await readFile(join(cwd, ".happy-code", "state.json"), "utf8")).requirements[0];
+  const saved = JSON.parse(await readFile(join(cwd, ".happy-coding", "state.json"), "utf8")).requirements[0];
 
   assert.equal((await show(cwd, "req-1")).updatedAt, saved.updatedAt);
 });
@@ -270,7 +270,7 @@ test("页面的编辑：早于 Agent 最后一次写入的编辑，不会让需�
 
 /** A page on the requirement's Plan tab, where the user deletes a task and syncs; the event is not handled. */
 async function pageAfterSync(t) {
-  const ui = await openPage(t, { prefix: "happy-code-page-edits-ui-", activeId: "req-1", requirements: [
+  const ui = await openPage(t, { prefix: "happy-coding-page-edits-ui-", activeId: "req-1", requirements: [
     { id: "req-1", title: "每日习惯打卡", stage: "plan", tasks: TASKS },
   ] });
   await ui.tabSelected("plan");
@@ -300,7 +300,7 @@ test("页面 · 页面的编辑：那之后发出的事件，带的仍是编辑�
 });
 
 test("页面 · 页面的编辑：新建的需求在 Agent 记录之前不会从列表里消失", async (t) => {
-  const ui = await openPage(t, { prefix: "happy-code-page-edits-ui-", requirements: [] });
+  const ui = await openPage(t, { prefix: "happy-coding-page-edits-ui-", requirements: [] });
   ui.promptText = "周报邮件";
   const created = ui.startWait("新建需求");
   await ui.page.click("#add-req");
@@ -311,7 +311,7 @@ test("页面 · 页面的编辑：新建的需求在 Agent 记录之前不会从
 });
 
 test("页面 · 页面的编辑：重命名的需求，Agent 处理之前经过一次轮询，名字还是新的", async (t) => {
-  const ui = await openPage(t, { prefix: "happy-code-page-edits-ui-", activeId: "req-1", requirements: [
+  const ui = await openPage(t, { prefix: "happy-coding-page-edits-ui-", activeId: "req-1", requirements: [
     { id: "req-1", title: "每日习惯打卡", stage: "plan", tasks: TASKS },
   ] });
   ui.promptText = "每日习惯打卡（改）";
@@ -324,7 +324,7 @@ test("页面 · 页面的编辑：重命名的需求，Agent 处理之前经过�
 });
 
 test("页面 · 页面的编辑：删掉的需求，Agent 处理之前经过一次轮询，不会回来", async (t) => {
-  const ui = await openPage(t, { prefix: "happy-code-page-edits-ui-", activeId: "req-1", requirements: [
+  const ui = await openPage(t, { prefix: "happy-coding-page-edits-ui-", activeId: "req-1", requirements: [
     { id: "req-1", title: "每日习惯打卡", stage: "plan", tasks: TASKS },
   ] });
   const deleted = ui.startWait("删除");
@@ -336,7 +336,7 @@ test("页面 · 页面的编辑：删掉的需求，Agent 处理之前经过一�
 });
 
 test("页面 · 页面的编辑：提交文档修改后，Agent 处理之前经过一次轮询，编辑器里还是改过的内容", async (t) => {
-  const ui = await openPage(t, { prefix: "happy-code-page-edits-ui-", activeId: "req-1", requirements: [
+  const ui = await openPage(t, { prefix: "happy-coding-page-edits-ui-", activeId: "req-1", requirements: [
     { id: "req-1", title: "每日习惯打卡", stage: "prd", tasks: [], prd: PRD },
   ] });
   await ui.tabSelected("prd");

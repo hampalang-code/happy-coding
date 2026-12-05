@@ -39,7 +39,7 @@ const OLD_ONE_LIST = {
 
 /** A project with one requirement whose build is finished, holding these reports. */
 async function projectWithReports(t, reviews) {
-  const cwd = await tempProject(t, "happy-code-review-");
+  const cwd = await tempProject(t, "happy-coding-review-");
   await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "review", tasks: DONE, reviews }] });
   return cwd;
 }
@@ -55,9 +55,9 @@ async function refused(cwd, patch, pattern) {
 
 /** A state file as an older version saved it, holding these reports; it reads back as they were saved. */
 async function projectWithOldReports(t, reviews) {
-  const cwd = await tempProject(t, "happy-code-review-");
-  await mkdir(join(cwd, ".happy-code"), { recursive: true });
-  await writeFile(join(cwd, ".happy-code", "state.json"), JSON.stringify({
+  const cwd = await tempProject(t, "happy-coding-review-");
+  await mkdir(join(cwd, ".happy-coding"), { recursive: true });
+  await writeFile(join(cwd, ".happy-coding", "state.json"), JSON.stringify({
     project: "旧项目",
     agent: { status: "idle", message: "", handled: 0, since: "2026-01-01T00:00:00.000Z" },
     activeId: "req-1",
@@ -247,7 +247,7 @@ test("旧报告读取时迁移：两个轴的发现各归其维度，分级换�
 
 test("旧报告读取时迁移：单列表的发现归入正确性，审查者是主 agent，下一次写入落盘", async (t) => {
   const cwd = await projectWithOldReports(t, [OLD_ONE_LIST]);
-  const stateFile = join(cwd, ".happy-code", "state.json");
+  const stateFile = join(cwd, ".happy-coding", "state.json");
 
   const report = (await show(cwd, "req-1")).reviews[0];
   assert.deepEqual([report.reviewer, report.overview, report.findings.map((/** @type {{id: string, severity: string, dimension: string}} */ f) => [f.id, f.severity, f.dimension])], ["main", "对照 Spec 与 Plan。", [["R-001-1", "critical", "correctness"]]]);
@@ -261,7 +261,7 @@ test("旧报告读取时迁移：单列表的发现归入正确性，审查者�
 
 /** A page on the requirement at Review, holding these reports, on the Review tab. */
 async function reportPage(t, reviews) {
-  const ui = await openPage(t, { prefix: "happy-code-review-ui-", activeId: "req-1", requirements: [
+  const ui = await openPage(t, { prefix: "happy-coding-review-ui-", activeId: "req-1", requirements: [
     { id: "req-1", title: "每日习惯打卡", stage: "review", tasks: DONE, reviews },
   ] });
   await ui.tabSelected("review");
@@ -340,9 +340,9 @@ test("页面 · Review：做得好的地方与验证情况没有内容时不显�
 });
 
 test("页面 · Review：旧版报告写明没有结论", async (t) => {
-  const ui = await openPage(t, { prefix: "happy-code-review-ui-", activeId: "req-1", requirements: [] });
-  await mkdir(join(ui.cwd, ".happy-code"), { recursive: true });
-  await writeFile(join(ui.cwd, ".happy-code", "state.json"), JSON.stringify({
+  const ui = await openPage(t, { prefix: "happy-coding-review-ui-", activeId: "req-1", requirements: [] });
+  await mkdir(join(ui.cwd, ".happy-coding"), { recursive: true });
+  await writeFile(join(ui.cwd, ".happy-coding", "state.json"), JSON.stringify({
     project: "旧项目",
     agent: { status: "idle", message: "", handled: 0, since: "2026-01-01T00:00:00.000Z" },
     activeId: "req-1",

@@ -6,7 +6,7 @@ import { openPage, postEvent, runPatch, show, startProjectServer, tempProject } 
 
 /** A project with one requirement whose Plan holds two tasks, the second after the first. */
 async function projectWithOneRequirement(t) {
-  const cwd = await tempProject(t, "happy-code-start-");
+  const cwd = await tempProject(t, "happy-coding-start-");
   await runPatch(cwd, {
     requirements: [{
       id: "req-1",
@@ -166,9 +166,9 @@ test("启动方式：运行中把全局设置切到手动，不打断这一轮",
 });
 
 test("启动方式：旧状态文件读取时默认为自动开始", async (t) => {
-  const cwd = await tempProject(t, "happy-code-start-");
-  await mkdir(join(cwd, ".happy-code"), { recursive: true });
-  await writeFile(join(cwd, ".happy-code", "state.json"), JSON.stringify({
+  const cwd = await tempProject(t, "happy-coding-start-");
+  await mkdir(join(cwd, ".happy-coding"), { recursive: true });
+  await writeFile(join(cwd, ".happy-coding", "state.json"), JSON.stringify({
     project: "旧项目",
     agent: { status: "idle", message: "", handled: 0, since: "2026-01-01T00:00:00.000Z" },
     activeId: "req-1",
@@ -191,14 +191,14 @@ test("启动方式：旧状态文件读取时默认为自动开始", async (t) =
 
   assert.deepEqual(await buildOf(cwd), { started: true, enteredAfter: 0 });
   await runPatch(cwd, { agent: { message: "迁移后写入" } });
-  const saved = JSON.parse(await readFile(join(cwd, ".happy-code", "state.json"), "utf8"));
+  const saved = JSON.parse(await readFile(join(cwd, ".happy-coding", "state.json"), "utf8"));
   assert.deepEqual(saved.requirements[0].build, { started: true, enteredAfter: 0 });
 });
 
 test("启动方式：旧状态文件里的 implement 阶段与字段读取时改名为 Build，下一次写入落盘", async (t) => {
-  const cwd = await tempProject(t, "happy-code-start-");
-  await mkdir(join(cwd, ".happy-code"), { recursive: true });
-  await writeFile(join(cwd, ".happy-code", "state.json"), JSON.stringify({
+  const cwd = await tempProject(t, "happy-coding-start-");
+  await mkdir(join(cwd, ".happy-coding"), { recursive: true });
+  await writeFile(join(cwd, ".happy-coding", "state.json"), JSON.stringify({
     project: "旧项目",
     agent: { status: "idle", message: "", handled: 1, since: "2026-01-01T00:00:00.000Z" },
     activeId: "req-1",
@@ -220,14 +220,14 @@ test("启动方式：旧状态文件里的 implement 阶段与字段读取时改
     }],
   }), "utf8");
   // The entry came after one event, a manual start: that is what the old field remembers.
-  await writeFile(join(cwd, ".happy-code", "events.jsonl"), `${JSON.stringify({ seq: 1, at: "2026-01-01T00:00:00.000Z", kind: "settings.change", start: "manual" })}\n`, "utf8");
+  await writeFile(join(cwd, ".happy-coding", "events.jsonl"), `${JSON.stringify({ seq: 1, at: "2026-01-01T00:00:00.000Z", kind: "settings.change", start: "manual" })}\n`, "utf8");
 
   const req = await show(cwd, "req-1");
 
   assert.deepEqual([req.stage, req.build, req.thread.map((/** @type {{stage: string}} */ item) => item.stage)], ["build", { started: false, enteredAfter: 1 }, ["build"]]);
 
   await runPatch(cwd, { agent: { message: "迁移后写入" } });
-  const saved = JSON.parse(await readFile(join(cwd, ".happy-code", "state.json"), "utf8"));
+  const saved = JSON.parse(await readFile(join(cwd, ".happy-coding", "state.json"), "utf8"));
   assert.deepEqual([saved.requirements[0].stage, saved.requirements[0].build, "implement" in saved.requirements[0], saved.requirements[0].thread[0].stage], ["build", { started: false, enteredAfter: 1 }, false, "build"]);
 });
 
@@ -240,7 +240,7 @@ const TASKS = [
 
 /** A page on a project with these requirements, on the first one's Plan tab. */
 async function openPlanPage(t, requirements = [{ id: "req-1", title: "每日习惯打卡", stage: "plan", tasks: TASKS }]) {
-  const ui = await openPage(t, { prefix: "happy-code-start-ui-", requirements, activeId: "req-1" });
+  const ui = await openPage(t, { prefix: "happy-coding-start-ui-", requirements, activeId: "req-1" });
   await ui.tabSelected("plan");
   return ui;
 }

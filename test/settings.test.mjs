@@ -6,7 +6,7 @@ import { fetchState, openPage, postEvent, runCli, runPatch, show, startProjectSe
 
 /** A project with one requirement whose Plan holds a task list. */
 async function projectWithOneRequirement(t) {
-  const cwd = await tempProject(t, "happy-code-settings-");
+  const cwd = await tempProject(t, "happy-coding-settings-");
   await runPatch(cwd, {
     requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "plan", tasks: [{ id: "t-1", title: "搭建列表", status: "todo" }] }],
   });
@@ -141,9 +141,9 @@ test("设置：文档的批准不带来设置，哪怕带了 executor 与 start"
 });
 
 test("设置：旧状态文件里的 defaults 与任务上的 assignee 读取时丢弃，下一次写入落盘", async (t) => {
-  const cwd = await tempProject(t, "happy-code-settings-");
-  const stateFile = join(cwd, ".happy-code", "state.json");
-  await mkdir(join(cwd, ".happy-code"), { recursive: true });
+  const cwd = await tempProject(t, "happy-coding-settings-");
+  const stateFile = join(cwd, ".happy-coding", "state.json");
+  await mkdir(join(cwd, ".happy-coding"), { recursive: true });
   await writeFile(stateFile, JSON.stringify({
     project: "旧项目",
     agent: { status: "idle", message: "", handled: 0, since: "2026-01-01T00:00:00.000Z" },
@@ -185,7 +185,7 @@ const TASKS = [{ id: "t-1", title: "搭建列表", status: "todo" }];
 
 /** A page on a project with these requirements, on the first one's Plan tab. */
 async function openPlanPage(t, requirements = [{ id: "req-1", title: "每日习惯打卡", stage: "plan", tasks: TASKS }]) {
-  const ui = await openPage(t, { prefix: "happy-code-settings-ui-", requirements, activeId: "req-1" });
+  const ui = await openPage(t, { prefix: "happy-coding-settings-ui-", requirements, activeId: "req-1" });
   await ui.tabSelected("plan");
   return ui;
 }

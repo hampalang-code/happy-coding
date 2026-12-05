@@ -7,7 +7,7 @@ const WAITING = /req-1 is waiting for the user to confirm the design interview/;
 
 /** A project with one requirement whose PRD is approved: the first tree has one question, answered. */
 async function projectWithApprovedPrd(t) {
-  const cwd = await tempProject(t, "happy-code-design-interview-");
+  const cwd = await tempProject(t, "happy-coding-design-interview-");
   await runPatch(cwd, {
     requirements: [{
       id: "req-1",
@@ -92,7 +92,7 @@ test("Design 门禁：跳过 Design 阶段直接带上文档，同样被拒", as
 
 test("Design 门禁：已有文档的改写不再受限，哪怕这条需求从未做过 Design 访谈", async (t) => {
   // A requirement of a project older than the design interview: its Design was written without one.
-  const cwd = await tempProject(t, "happy-code-design-interview-");
+  const cwd = await tempProject(t, "happy-coding-design-interview-");
   await runPatch(cwd, { requirements: [{ id: "req-1", title: "旧需求", stage: "design", prd: "## 目标", design: DESIGN }] });
 
   await runPatch(cwd, { requirements: [{ id: "req-1", design: `${DESIGN}\n\n## 假设\n假设：提醒先不做。` }] });
@@ -101,7 +101,7 @@ test("Design 门禁：已有文档的改写不再受限，哪怕这条需求从�
 });
 
 test("Design 门禁：新建需求时自带 Design 不受限", async (t) => {
-  const cwd = await tempProject(t, "happy-code-design-interview-");
+  const cwd = await tempProject(t, "happy-coding-design-interview-");
 
   await runPatch(cwd, { requirements: [{ id: "req-1", title: "自带设计", stage: "plan", prd: "## 目标", design: DESIGN }] });
 
@@ -125,7 +125,7 @@ const ANSWERED = [
 
 /** A page on a requirement holding both trees, at this stage and with this design document. */
 async function interviewPage(t, { stage = "design", design = "", designReady = false, questions = [...FIRST_TREE, ...DESIGN_TREE] } = {}) {
-  return openPage(t, { prefix: "happy-code-design-interview-ui-", activeId: "req-1", requirements: [
+  return openPage(t, { prefix: "happy-coding-design-interview-ui-", activeId: "req-1", requirements: [
     { id: "req-1", title: "每日习惯打卡", stage, prd: "## 目标\n每天记录打卡。", design, designReady, questions },
   ] });
 }

@@ -7,13 +7,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { gitProject, openPage, postEvent, runCli, runGit, runPatch, show, startProjectServer, tempProject } from "./harness.mjs";
 
-const BRANCH = "happy-code/req-1/t-1";
-const worktreeOf = (cwd, task, req = "req-1") => join(cwd, ".happy-code", "worktrees", `${req}-${task}`);
+const BRANCH = "happy-coding/req-1/t-1";
+const worktreeOf = (cwd, task, req = "req-1") => join(cwd, ".happy-coding", "worktrees", `${req}-${task}`);
 const readFileUtf8 = (file) => readFile(file, "utf8");
 
 /** A git project whose requirement is in Build, with subagents as the executor and that start mode. */
 async function subagentProject(t, { start = "auto" } = {}) {
-  const cwd = await gitProject(t, "happy-code-dispatch-");
+  const cwd = await gitProject(t, "happy-coding-dispatch-");
   const server = await startProjectServer(cwd, t);
   // Chosen before the requirement enters Build: the mode in force at that moment is the one this round goes by.
   await postEvent(server.url, { kind: "settings.change", executor: "subagent", start });
@@ -34,7 +34,7 @@ async function subagentProject(t, { start = "auto" } = {}) {
 /** The project's test command, as a stand-in, kept outside the project so it adds nothing to its status:
  * it exits with the code given for where it runs, and notes where that was. */
 async function writeFakeTest(t) {
-  const dir = await tempProject(t, "happy-code-dispatch-tools-");
+  const dir = await tempProject(t, "happy-coding-dispatch-tools-");
   const file = join(dir, "fake-test.mjs");
   await writeFile(file, [
     "import { appendFileSync } from 'node:fs';",
@@ -143,7 +143,7 @@ test("派发的前置检查：任务不是待办", async (t) => {
 });
 
 test("派发的前置检查：全局执行者是主 agent", async (t) => {
-  const cwd = await gitProject(t, "happy-code-dispatch-");
+  const cwd = await gitProject(t, "happy-coding-dispatch-");
   await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "build", tasks: [{ id: "t-1", title: "搭建列表", status: "todo" }] }] });
 
   await dispatchRefused(cwd, /t-1 is the main agent's under the project's executor; dispatch is for subagent tasks/);
@@ -162,7 +162,7 @@ test("派发的前置检查：依赖的任务还没完成", async (t) => {
 });
 
 test("派发的前置检查：项目不是 git 仓库，错误信息指明降级路径", async (t) => {
-  const cwd = await tempProject(t, "happy-code-dispatch-");
+  const cwd = await tempProject(t, "happy-coding-dispatch-");
   await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "build", tasks: [{ id: "t-1", title: "搭建列表", status: "todo" }] }] });
   const server = await startProjectServer(cwd, t);
   await postEvent(server.url, { kind: "settings.change", executor: "subagent" });
@@ -172,7 +172,7 @@ test("派发的前置检查：项目不是 git 仓库，错误信息指明降级
 });
 
 test("派发的前置检查：git 仓库还没有提交", async (t) => {
-  const cwd = await tempProject(t, "happy-code-dispatch-");
+  const cwd = await tempProject(t, "happy-coding-dispatch-");
   await runGit(cwd, ["init", "-b", "main"]);
   await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "build", tasks: [{ id: "t-1", title: "搭建列表", status: "todo" }] }] });
   const server = await startProjectServer(cwd, t);
@@ -242,7 +242,7 @@ test("收尾成功：用户与合并无关的未提交文件原样保留，不�
   const cwd = await subagentProject(t);
   const fake = await writeFakeTest(t);
   await writeFile(join(cwd, "notes.txt"), "my notes\n", "utf8");
-  await writeFile(join(cwd, ".gitignore"), ".happy-code/\n.env\n", "utf8");
+  await writeFile(join(cwd, ".gitignore"), ".happy-coding/\n.env\n", "utf8");
   await runCli(cwd, ["dispatch", "req-1", "t-1"]);
   await commitInWorktree(cwd, "v2 by subagent\n");
 
@@ -254,7 +254,7 @@ test("收尾成功：用户与合并无关的未提交文件原样保留，不�
     // Not trimmed: the leading column of a status line is the index, and its space means "not staged".
     status: (await runGit(cwd, ["status", "--porcelain"])).split("\n").filter(Boolean).sort(),
     committed: (await runGit(cwd, ["show", "--name-only", "--format=", "HEAD"])).trim().split("\n"),
-  }, { notes: "my notes\n", gitignore: ".happy-code/\n.env\n", status: [" M .gitignore", "?? notes.txt"], committed: ["app.txt"] });
+  }, { notes: "my notes\n", gitignore: ".happy-coding/\n.env\n", status: [" M .gitignore", "?? notes.txt"], committed: ["app.txt"] });
 });
 
 // ---- 收尾：失败 ----
@@ -331,9 +331,9 @@ test("两条需求下的同名任务各有自己的 worktree，对其中一条�
   const other = (await show(cwd, "req-2")).tasks[0];
   assert.deepEqual({
     directory: existsSync(worktreeOf(cwd, "t-1", "req-2")),
-    branch: (await runGit(cwd, ["branch", "--list", "--format=%(refname:short)", "happy-code/req-2/t-1"])).trim(),
+    branch: (await runGit(cwd, ["branch", "--list", "--format=%(refname:short)", "happy-coding/req-2/t-1"])).trim(),
     task: { status: other.status, by: other.by, isolated: other.isolated },
-  }, { directory: true, branch: "happy-code/req-2/t-1", task: { status: "doing", by: "subagent", isolated: true } });
+  }, { directory: true, branch: "happy-coding/req-2/t-1", task: { status: "doing", by: "subagent", isolated: true } });
 });
 
 test("land 的测试命令里带 --dir 时，不会被当成 server.mjs 自己的参数", async (t) => {
@@ -407,7 +407,7 @@ test("收尾被用户挡住：暂存区里已有改动时什么都不碰，退�
 // ---- 降级路径（#20）----
 
 test("降级路径：不是 git 仓库时，任务由 patch 记为进行中、由 subagent 实现、未隔离", async (t) => {
-  const cwd = await tempProject(t, "happy-code-dispatch-");
+  const cwd = await tempProject(t, "happy-coding-dispatch-");
   await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "build", tasks: [{ id: "t-1", title: "搭建列表", status: "todo" }] }] });
 
   await runPatch(cwd, { requirements: [{ id: "req-1", tasks: [{ id: "t-1", status: "doing", by: "subagent", isolated: false }] }] });
@@ -416,7 +416,7 @@ test("降级路径：不是 git 仓库时，任务由 patch 记为进行中、�
 });
 
 test("降级路径：isolated、by、redo 的取值不合法的 patch 被拒绝，且不落盘", async (t) => {
-  const cwd = await tempProject(t, "happy-code-dispatch-");
+  const cwd = await tempProject(t, "happy-coding-dispatch-");
   await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡", stage: "build", tasks: [{ id: "t-1", title: "搭建列表", status: "todo" }] }] });
 
   for (const fields of [{ isolated: "yes" }, { by: "robot" }, { redo: "true" }]) {
@@ -427,10 +427,10 @@ test("降级路径：isolated、by、redo 的取值不合法的 patch 被拒绝�
 });
 
 test("锁：上一个进程留下的锁文件会被接管，命令照常执行", async (t) => {
-  const cwd = await tempProject(t, "happy-code-dispatch-");
-  await mkdir(join(cwd, ".happy-code"), { recursive: true });
+  const cwd = await tempProject(t, "happy-coding-dispatch-");
+  await mkdir(join(cwd, ".happy-coding"), { recursive: true });
   // A pid no live process has, so the lock naming it is nobody's.
-  const lock = join(cwd, ".happy-code", "lock");
+  const lock = join(cwd, ".happy-coding", "lock");
   await writeFile(lock, "2147483647", "utf8");
 
   await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡" }] });
@@ -439,7 +439,7 @@ test("锁：上一个进程留下的锁文件会被接管，命令照常执行",
 });
 
 test("锁：同时运行的两条命令先后落盘，谁的改动都不丢", async (t) => {
-  const cwd = await tempProject(t, "happy-code-dispatch-");
+  const cwd = await tempProject(t, "happy-coding-dispatch-");
   await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡" }] });
 
   await Promise.all([
@@ -472,7 +472,7 @@ async function holdOpen(t, lock, ms) {
 
 /** A stand-in test command that notes it ran, then waits to be let go: it keeps a landing inside the project's lock. */
 async function writeWaitingTest(t) {
-  const dir = await tempProject(t, "happy-code-dispatch-tools-");
+  const dir = await tempProject(t, "happy-coding-dispatch-tools-");
   const file = join(dir, "waiting-test.mjs");
   const started = join(dir, "started");
   const go = join(dir, "go");
@@ -490,10 +490,10 @@ async function writeWaitingTest(t) {
 const windowsOnly = { skip: process.platform !== "win32" ? "靠 Windows 的文件共享语义" : false };
 
 test("锁：锁文件被别的程序占着、一时读不了也删不掉时，命令等它放开，而不是失败", windowsOnly, async (t) => {
-  const cwd = await tempProject(t, "happy-code-dispatch-");
+  const cwd = await tempProject(t, "happy-coding-dispatch-");
   await runPatch(cwd, { requirements: [{ id: "req-1", title: "每日习惯打卡" }] });
   // A stale lock, held open by another program.
-  const lock = join(cwd, ".happy-code", "lock");
+  const lock = join(cwd, ".happy-coding", "lock");
   await writeFile(lock, "2147483647", "utf8");
   await holdOpen(t, lock, 2500);
 
@@ -508,7 +508,7 @@ test("锁：命令收尾释放锁时文件被别的程序占着，命令不因�
   await runCli(cwd, ["dispatch", "req-1", "t-1"]);
   await commitInWorktree(cwd, "v2 by subagent\n");
   // A landing holds the project's lock from before its tests run until after it has marked the task.
-  const lock = join(cwd, ".happy-code", "lock");
+  const lock = join(cwd, ".happy-coding", "lock");
   const landing = runCli(cwd, ["land", "req-1", "t-1", "--", process.execPath, waiting.file, waiting.started, waiting.go]);
   await until(() => existsSync(waiting.started));
   await holdOpen(t, lock, 2500);
@@ -524,7 +524,7 @@ test("锁：命令收尾释放锁时文件被别的程序占着，命令不因�
 
 /** A page on a requirement in Build whose tasks are in the given states. */
 async function buildPage(t, tasks) {
-  const ui = await openPage(t, { prefix: "happy-code-dispatch-ui-", activeId: "req-1", requirements: [
+  const ui = await openPage(t, { prefix: "happy-coding-dispatch-ui-", activeId: "req-1", requirements: [
     { id: "req-1", title: "每日习惯打卡", stage: "build", tasks },
   ] });
   await ui.tabSelected("build");
