@@ -20,11 +20,12 @@
     button, input, textarea, select { font: inherit; color: inherit; }
     button { cursor: pointer; }
     button:disabled { cursor: not-allowed; opacity: 0.5; }
-    .app { display: grid; grid-template-rows: 56px 1fr; height: 100vh; }
-    .topbar { display: flex; align-items: center; justify-content: space-between; padding: 0 20px; border-bottom: 1px solid var(--border); background: var(--panel); }
+    .app { display: grid; grid-template-rows: auto 1fr; height: 100vh; }
+    /* In a narrow window the settings wrap under the brand as a whole; no text is squeezed onto two lines. */
+    .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-height: 56px; padding: 8px 20px; border-bottom: 1px solid var(--border); background: var(--panel); white-space: nowrap; }
     .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; }
     .brand .tag { font-size: 12px; color: var(--muted); padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; }
-    .topbar-right { display: flex; align-items: center; gap: 10px; }
+    .topbar-right { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; }
     /* The project's settings, for every requirement */
     .settings { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
     .settings select { background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font-size: 12px; color: var(--fg); }
@@ -221,6 +222,11 @@
             <option value="main">主 agent</option>
             <option value="subagent">subagent</option>
           </select>
+          <label for="setting-isolation">隔离方式</label>
+          <select id="setting-isolation">
+            <option value="worktree">独立 worktree</option>
+            <option value="current-branch">当前分支</option>
+          </select>
           <label for="setting-start">实现启动</label>
           <select id="setting-start">
             <option value="auto">自动</option>
@@ -397,13 +403,19 @@
     const DEFAULT_EXECUTOR = "main";
     const START_LABEL = { auto: "自动", manual: "手动" };
     const DEFAULT_START = "auto";
+    // Where a subagent does its task: in a worktree of its own, or on the current branch.
+    const ISOLATION_LABEL = { worktree: "独立 worktree", "current-branch": "当前分支" };
+    const DEFAULT_ISOLATION = "worktree";
     // A task's size, as the Plan records it; a bigger task is split further.
     const TASK_SIZES = ["XS", "S", "M", "L"];
-    // The top bar's two settings, and the field of `settings` each one sets.
-    const SETTINGS = [["setting-executor", "executor"], ["setting-start", "start"]];
+    // The top bar's three settings, and the field of `settings` each one sets.
+    const SETTINGS = [["setting-executor", "executor"], ["setting-isolation", "isolation"], ["setting-start", "start"]];
+    // How a setting and each of its values is named in a toast.
+    const SETTING_LABEL = { executor: "执行者", isolation: "隔离方式", start: "实现启动" };
+    const SETTING_VALUE_LABEL = { executor: EXECUTOR_LABEL, isolation: ISOLATION_LABEL, start: START_LABEL };
 
     const state = {
-      data: { project: "project", agent: { status: "idle", message: "", handled: 0 }, activeId: null, requirements: [], settings: { executor: DEFAULT_EXECUTOR, start: DEFAULT_START } },
+      data: { project: "project", agent: { status: "idle", message: "", handled: 0 }, activeId: null, requirements: [], settings: { executor: DEFAULT_EXECUTOR, isolation: DEFAULT_ISOLATION, start: DEFAULT_START } },
       selectedId: null,
       knownStage: "",
       activeTab: "grill",
@@ -1087,11 +1099,18 @@
       return [...ordered, ...tasks.filter((t) => !placed.has(t.id))];
     }
 
-    // What the row says about a task in progress: who is on it, and for a subagent whether it
-    // works in a worktree of its own. The main agent works in the main workspace anyway.
+    // Where a subagent task runs or ran: on the current branch, or unisolated when there was no git
+    // to give it a worktree. Nothing is said when it was in a worktree of its own.
+    function whereIs(task) {
+      if (task.onBranch) return "（当前分支）";
+      if (task.isolated === false) return "（未隔离）";
+      return "";
+    }
+
+    // What the row says about a task in progress: who is on it, and for a subagent where it works.
     function whoIsOn(task) {
       if (task.by !== "subagent") return "主 agent · 实现中";
-      return `subagent · 实现中${task.isolated === false ? "（未隔离）" : "（独立 worktree）"}`;
+      return `subagent · 实现中${whereIs(task) || "（独立 worktree）"}`;
     }
 
     function renderBuild(req) {
@@ -1106,10 +1125,13 @@
         : "完整测试：尚未运行";
       // Manual and not started yet: nothing moves until the user clicks 开始实现 (or switches the global setting back to auto).
       $("build-wait").hidden = !(req.stage === "build" && req.build?.started === false);
-      // How many subagents are at work, against the most there may be at once.
-      const parallel = tasks.filter((t) => t.status === "doing" && t.by === "subagent").length;
-      $("build-parallel").hidden = parallel === 0;
-      $("build-parallel").textContent = `并行 ${parallel} / ${PARALLEL_LIMIT}`;
+      // How many subagents are at work, against the most there may be at once — or, while one is
+      // on the current branch, that it works alone in the user's own workspace.
+      const running = tasks.filter((t) => t.status === "doing" && t.by === "subagent");
+      $("build-parallel").hidden = running.length === 0;
+      $("build-parallel").textContent = running.some((t) => t.onBranch)
+        ? "串行 · subagent 正在你的工作区里工作，此时请勿改文件"
+        : `并行 ${running.length} / ${PARALLEL_LIMIT}`;
 
       const list = $("build-list");
       list.replaceChildren();
@@ -1134,7 +1156,7 @@
         if (task.size) title.append(el("span", "req-stage", task.size));
         title.append(el("span", "req-stage", task.status === "doing" ? whoIsOn(task) : task.status === "done" ? "已完成" : "待办"));
         // Who finished a task, and whether it is a redo, stay visible after the fact.
-        if (task.status === "done") title.append(el("span", "req-stage", `由${task.by === "subagent" ? ` subagent ${task.isolated === false ? "（未隔离）" : ""}` : "主 agent "}完成`));
+        if (task.status === "done") title.append(el("span", "req-stage", `由${task.by === "subagent" ? ` subagent ${whereIs(task)}` : "主 agent "}完成`));
         if (task.redo) title.append(el("span", "req-stage", "subagent 失败，主 agent 重做"));
         if (current.includes(task)) title.append(el("span", "now-badge", task.status === "doing" ? "正在执行" : "下一个执行"));
         if (task.tdd) title.append(tddBadge(task));
@@ -1367,7 +1389,7 @@
           // Switching to auto while waiting for a manual start counts as clicking 开始实现.
           const req = currentReq();
           if (field === "start" && value === "auto" && req?.build?.started === false) req.build = { ...req.build, started: true };
-          showToast(field === "executor" ? `执行者已设为${EXECUTOR_LABEL[value]}` : `实现启动已设为${START_LABEL[value]}`);
+          showToast(`${SETTING_LABEL[field]}已设为${SETTING_VALUE_LABEL[field][value]}`);
         }
         delete state.pendingSettings[field];
         render();
