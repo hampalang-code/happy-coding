@@ -18,13 +18,13 @@ const change = (server, choice) => postEvent(server.url, { kind: "settings.chang
 
 // ---- 命令行缝 ----
 
-test("设置：没人改过之前，执行者是主 agent，实现自动开始", async (t) => {
+test("设置：没人改过之前，执行者是主 agent，实现自动开始，subagent 在独立 worktree 里做", async (t) => {
   const cwd = await projectWithOneRequirement(t);
   const server = await startProjectServer(cwd, t);
 
   assert.deepEqual([(await show(cwd, "req-1")).settings, (await fetchState(server.url)).settings], [
-    { executor: "main", start: "auto" },
-    { executor: "main", start: "auto" },
+    { executor: "main", start: "auto", isolation: "worktree" },
+    { executor: "main", start: "auto", isolation: "worktree" },
   ]);
 });
 
@@ -37,15 +37,25 @@ test("设置：页面上改了执行者，设置立刻是新值", async (t) => {
   assert.equal((await show(cwd, "req-1")).settings.executor, "subagent");
 });
 
+test("设置：页面上改了隔离方式，设置立刻是新值", async (t) => {
+  const cwd = await projectWithOneRequirement(t);
+  const server = await startProjectServer(cwd, t);
+
+  await change(server, { isolation: "current-branch" });
+
+  assert.equal((await show(cwd, "req-1")).settings.isolation, "current-branch");
+});
+
 test("设置：取最近一次的选择", async (t) => {
   const cwd = await projectWithOneRequirement(t);
   const server = await startProjectServer(cwd, t);
-  await change(server, { executor: "subagent", start: "manual" });
+  await change(server, { executor: "subagent", start: "manual", isolation: "current-branch" });
 
   await change(server, { executor: "main" });
   await change(server, { start: "auto" });
+  await change(server, { isolation: "worktree" });
 
-  assert.deepEqual((await show(cwd, "req-1")).settings, { executor: "main", start: "auto" });
+  assert.deepEqual((await show(cwd, "req-1")).settings, { executor: "main", start: "auto", isolation: "worktree" });
 });
 
 test("设置：是全局的，对所有需求生效", async (t) => {
@@ -93,14 +103,15 @@ test("设置：Agent 的 patch 写 build 被整条拒绝，同一条里的其它
   assert.equal((await show(cwd, "req-1")).title, "每日习惯打卡");
 });
 
-test("设置：事件里的 executor 或 start 不合法时，事件接口返回 400，什么也不记", async (t) => {
+test("设置：事件里的 executor、start 或 isolation 不合法时，事件接口返回 400，什么也不记", async (t) => {
   const cwd = await projectWithOneRequirement(t);
   const server = await startProjectServer(cwd, t);
 
   const badExecutor = await change(server, { executor: "robot" });
   const badStart = await change(server, { start: "someday" });
+  const badIsolation = await change(server, { isolation: "anywhere" });
 
-  assert.deepEqual([badExecutor.status, badStart.status, JSON.parse(await runCli(cwd, ["poll"])).events.length], [400, 400, 0]);
+  assert.deepEqual([badExecutor.status, badStart.status, badIsolation.status, JSON.parse(await runCli(cwd, ["poll"])).events.length], [400, 400, 400, 0]);
 });
 
 test("设置：什么都没带的 settings.change 返回 400，什么也不记", async (t) => {
@@ -118,7 +129,7 @@ test("设置：旧版页面在批准任务清单或开始实现时选的执行�
 
   await postEvent(server.url, { kind: "stage.approve", id: "req-1", stage: "tasks", executor: "subagent", start: "manual", tasks: [] });
 
-  assert.deepEqual((await show(cwd, "req-1")).settings, { executor: "subagent", start: "manual" });
+  assert.deepEqual((await show(cwd, "req-1")).settings, { executor: "subagent", start: "manual", isolation: "worktree" });
 });
 
 test("设置：新版的设置改在旧版的选择之后，以新版为准", async (t) => {
@@ -131,13 +142,13 @@ test("设置：新版的设置改在旧版的选择之后，以新版为准", as
   assert.equal((await show(cwd, "req-1")).settings.executor, "main");
 });
 
-test("设置：文档的批准不带来设置，哪怕带了 executor 与 start", async (t) => {
+test("设置：文档的批准不带来设置，哪怕带了 executor、start 与 isolation", async (t) => {
   const cwd = await projectWithOneRequirement(t);
   const server = await startProjectServer(cwd, t);
 
-  await postEvent(server.url, { kind: "stage.approve", id: "req-1", stage: "plan", executor: "subagent", start: "manual", tasks: [] });
+  await postEvent(server.url, { kind: "stage.approve", id: "req-1", stage: "plan", executor: "subagent", start: "manual", isolation: "current-branch", tasks: [] });
 
-  assert.deepEqual((await show(cwd, "req-1")).settings, { executor: "main", start: "auto" });
+  assert.deepEqual((await show(cwd, "req-1")).settings, { executor: "main", start: "auto", isolation: "worktree" });
 });
 
 test("设置：旧状态文件里的 defaults 与任务上的 assignee 读取时丢弃，下一次写入落盘", async (t) => {
@@ -169,7 +180,7 @@ test("设置：旧状态文件里的 defaults 与任务上的 assignee 读取时
 
   const req = await show(cwd, "req-1");
 
-  assert.deepEqual([req.settings, "assignee" in req.tasks[0]], [{ executor: "main", start: "auto" }, false]);
+  assert.deepEqual([req.settings, "assignee" in req.tasks[0]], [{ executor: "main", start: "auto", isolation: "worktree" }, false]);
 
   await runPatch(cwd, { agent: { handled: 0 } });
   const saved = JSON.parse(await readFile(stateFile, "utf8"));
@@ -190,13 +201,43 @@ async function openPlanPage(t, requirements = [{ id: "req-1", title: "每日习�
   return ui;
 }
 
-test("页面 · 设置：顶栏有执行者和实现启动两个下拉，默认主 agent 与自动", async (t) => {
+/** What the top bar's dropdowns hold, in the order they come. */
+const topBar = (ui) => ui.page.locator(".settings select").evaluateAll((selects) => selects.map((select) => select.value));
+
+test("页面 · 设置：顶栏依次是执行者、隔离方式和实现启动，默认主 agent、独立 worktree 与自动", async (t) => {
+  const ui = await openPlanPage(t);
+
+  assert.deepEqual(await topBar(ui), ["main", "worktree", "auto"]);
+});
+
+test("页面 · 设置：隔离方式的标签与两个选项", async (t) => {
   const ui = await openPlanPage(t);
 
   assert.deepEqual(
-    { executor: await ui.page.locator("#setting-executor").inputValue(), start: await ui.page.locator("#setting-start").inputValue() },
-    { executor: "main", start: "auto" },
+    { label: await ui.page.locator('label[for="setting-isolation"]').textContent(), options: await ui.page.locator("#setting-isolation option").allTextContents() },
+    { label: "隔离方式", options: ["独立 worktree", "当前分支"] },
   );
+});
+
+test("页面 · 设置：改隔离方式发出带 isolation 的 settings.change", async (t) => {
+  const ui = await openPlanPage(t);
+
+  const changed = await ui.expectPageEvent("改隔离方式", () => ui.page.selectOption("#setting-isolation", "current-branch"));
+
+  assert.deepEqual({ kind: changed.kind, isolation: changed.isolation }, { kind: "settings.change", isolation: "current-branch" });
+});
+
+test("页面 · 设置：窄窗口下顶栏整块换行，文字不被挤得折行", async (t) => {
+  const ui = await openPlanPage(t);
+  await ui.page.setViewportSize({ width: 700, height: 700 });
+
+  const lines = await ui.page.evaluate(() => [...document.querySelectorAll(".topbar label, .topbar .btn, .brand > span")].map((node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return range.getClientRects().length;
+  }));
+
+  assert.deepEqual(lines, lines.map(() => 1));
 });
 
 test("页面 · 设置：改执行者发出 settings.change，下拉立刻是新值，轮询之后也还是", async (t) => {

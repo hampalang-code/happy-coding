@@ -3,8 +3,8 @@ import http from "node:http";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, readFile, rename, rmdir, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { appendFile, lstat, mkdir, readFile, rename, rmdir, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
@@ -17,17 +17,21 @@ const STAGES = ["grill", "prd", "design", "spec", "plan", "build", "review", "do
 const EXECUTORS = ["main", "subagent"];
 /** How Build begins once the Plan is approved: at once, or when the user clicks 开始实现. */
 const START_MODES = ["auto", "manual"];
+/** Where a subagent does its task: in a git worktree of its own, or in the main workspace on the current branch. */
+const ISOLATIONS = ["worktree", "current-branch"];
 /** The click on 开始实现: as the page sends it now, and as it sent it while the stage was called Implement. */
 const START_EVENTS = ["build.start", "implement.start"];
-/** Who does a task when nobody chose. */
+/** Who does a task when nobody chose, how Build then starts, and where a subagent then works. */
 const DEFAULT_EXECUTOR = "main";
 const DEFAULT_START = "auto";
+const DEFAULT_ISOLATION = "worktree";
 /** The values as a message quotes them: `"a", "b" or "c"`. @param {readonly string[]} values */
 const quotedOr = (values) => values.map((value) => `"${value}"`).join(", ").replace(/, ([^,]+)$/, " or $1");
 const EXECUTOR_LIST = quotedOr(EXECUTORS);
 const START_MODE_LIST = quotedOr(START_MODES);
+const ISOLATION_LIST = quotedOr(ISOLATIONS);
 /** Task fields that name who does it or where: a patch with `null` drops them, back to what the user chose. */
-const ERASABLE_TASK_FIELDS = ["by", "isolated", "worktree"];
+const ERASABLE_TASK_FIELDS = ["by", "isolated", "worktree", "onBranch", "baseline"];
 /** A task's size, by how many files it is likely to touch. A bigger task is split further before it is planned. */
 const TASK_SIZES = ["XS", "S", "M", "L"];
 const TASK_SIZE_LIST = quotedOr(TASK_SIZES);
@@ -40,10 +44,12 @@ const TASK_TEXTS = ["detail", "note", "seam", "tddReason"];
 /**
  * @typedef {"main" | "subagent"} Executor
  * @typedef {"auto" | "manual"} StartMode
- * @typedef {{executor: Executor, start: StartMode}} Settings
+ * @typedef {"worktree" | "current-branch"} Isolation
+ * @typedef {{executor: Executor, start: StartMode, isolation: Isolation}} Settings
  * @typedef {{id: string, scope?: "design", round?: number, title: string, body?: string, options?: {k: string, text: string}[], rec?: {option?: string, text?: string, why?: string}, deps?: string[], status?: "open" | "answered", answer?: {option?: string, text?: string, accept?: boolean}}} GrillQuestion
  * @typedef {"XS" | "S" | "M" | "L"} TaskSize
- * @typedef {{id: string, title: string, status: "todo" | "doing" | "done", detail?: string, acceptance?: string[], verify?: string[], files?: string[], size?: TaskSize, note?: string, seam?: string, dependsOn?: string[], tdd?: "red" | "green" | "not-applicable", tddReason?: string, by?: Executor, redo?: boolean, isolated?: boolean, worktree?: {branch: string, base: string}}} TaskItem
+ * @typedef {{head: string, dirty: Record<string, string | null>}} Baseline
+ * @typedef {{id: string, title: string, status: "todo" | "doing" | "done", detail?: string, acceptance?: string[], verify?: string[], files?: string[], size?: TaskSize, note?: string, seam?: string, dependsOn?: string[], tdd?: "red" | "green" | "not-applicable", tddReason?: string, by?: Executor, redo?: boolean, isolated?: boolean, worktree?: {branch: string, base: string}, onBranch?: string, baseline?: Baseline}} TaskItem
  * @typedef {{command: string, passed: number, failed: number, at: string}} SuiteResult
  * @typedef {"critical" | "important" | "suggestion"} Severity
  * @typedef {"correctness" | "readability" | "architecture" | "security" | "performance"} Dimension
@@ -63,7 +69,7 @@ function defaultState(dataDir) {
     agent: { status: "idle", message: "", handled: 0, since: new Date().toISOString() },
     activeId: null,
     requirements: [],
-    settings: { executor: DEFAULT_EXECUTOR, start: DEFAULT_START },
+    settings: { executor: DEFAULT_EXECUTOR, start: DEFAULT_START, isolation: DEFAULT_ISOLATION },
   };
 }
 
@@ -251,7 +257,7 @@ function pageEditOf(event, state) {
  * What a choice of a setting in an event amounts to, if it carries a valid one. The choice is made
  * in the top bar now; before that the Task tab and the start banner sent it with their own events,
  * so those count too.
- * @param {any} event @returns {{executor?: Executor, start?: StartMode}}
+ * @param {any} event @returns {{executor?: Executor, start?: StartMode, isolation?: Isolation}}
  */
 function settingChoice(event) {
   if (!event || typeof event !== "object") return {};
@@ -261,6 +267,7 @@ function settingChoice(event) {
   return {
     ...(EXECUTORS.includes(event.executor) ? { executor: /** @type {Executor} */ (event.executor) } : {}),
     ...(START_MODES.includes(event.start) ? { start: /** @type {StartMode} */ (event.start) } : {}),
+    ...(current && ISOLATIONS.includes(event.isolation) ? { isolation: /** @type {Isolation} */ (event.isolation) } : {}),
   };
 }
 
@@ -283,6 +290,8 @@ function deriveChoices(state, events) {
   const lastExecutor = (list) => /** @type {Executor | undefined} */ (list.map(settingChoice).findLast((choice) => choice.executor)?.executor);
   /** @param {any[]} list @returns {StartMode | undefined} */
   const lastStart = (list) => /** @type {StartMode | undefined} */ (list.map(settingChoice).findLast((choice) => choice.start)?.start);
+  /** @param {any[]} list @returns {Isolation | undefined} */
+  const lastIsolation = (list) => /** @type {Isolation | undefined} */ (list.map(settingChoice).findLast((choice) => choice.isolation)?.isolation);
   const sent = events.filter((e) => e);
   for (const req of state.requirements) {
     const enteredAfter = req.build?.enteredAfter ?? 0;
@@ -293,7 +302,7 @@ function deriveChoices(state, events) {
       enteredAfter,
     };
   }
-  state.settings = { executor: lastExecutor(sent) ?? DEFAULT_EXECUTOR, start: lastStart(sent) ?? DEFAULT_START };
+  state.settings = { executor: lastExecutor(sent) ?? DEFAULT_EXECUTOR, start: lastStart(sent) ?? DEFAULT_START, isolation: lastIsolation(sent) ?? DEFAULT_ISOLATION };
   return state;
 }
 
@@ -495,6 +504,11 @@ function assertTasksValid(tasks) {
     }
     if (task.worktree !== undefined && !(typeof task.worktree?.branch === "string" && typeof task.worktree?.base === "string")) {
       throw new Error(`Task ${task.id}: worktree needs the branch and the commit it started from`);
+    }
+    if (task.onBranch !== undefined && typeof task.onBranch !== "string") throw new Error(`Task ${task.id}: onBranch must be text`);
+    const baseline = /** @type {any} */ (task.baseline);
+    if (baseline !== undefined && !(typeof baseline?.head === "string" && typeof baseline.dirty === "object" && baseline.dirty !== null && !Array.isArray(baseline.dirty))) {
+      throw new Error(`Task ${task.id}: baseline needs the commit and the uncommitted files it started from`);
     }
     if (task.status === "done" && task.tdd !== "green" && task.tdd !== "not-applicable") {
       throw new Error(`Task ${task.id} is done but its tests have not passed: set tdd to "green", or to "not-applicable" with a tddReason`);
@@ -829,15 +843,18 @@ async function startServer(dataDir, port) {
       if (req.method === "POST" && url.pathname === "/api/event") {
         const body = await readJson(req);
         if (!body || typeof body.kind !== "string") return sendJson(res, 400, { error: "kind is required" });
-        // An executor or a start mode that is not one would silently count as "no choice": reject it here instead.
+        // An executor, a start mode or an isolation that is not one would silently count as "no choice": reject it here instead.
         if (body.executor !== undefined && !EXECUTORS.includes(body.executor)) {
           return sendJson(res, 400, { error: `executor must be ${EXECUTOR_LIST}` });
         }
         if (body.start !== undefined && !START_MODES.includes(body.start)) {
           return sendJson(res, 400, { error: `start must be ${START_MODE_LIST}` });
         }
-        if (body.kind === "settings.change" && body.executor === undefined && body.start === undefined) {
-          return sendJson(res, 400, { error: "settings.change needs an executor or a start" });
+        if (body.isolation !== undefined && !ISOLATIONS.includes(body.isolation)) {
+          return sendJson(res, 400, { error: `isolation must be ${ISOLATION_LIST}` });
+        }
+        if (body.kind === "settings.change" && body.executor === undefined && body.start === undefined && body.isolation === undefined) {
+          return sendJson(res, 400, { error: "settings.change needs an executor, a start or an isolation" });
         }
         const event = await appendEvent(dataDir, body);
         return sendJson(res, 201, { event });
@@ -867,14 +884,20 @@ class CommandError extends Error {
   }
 }
 
-/** Runs git in `cwd`: resolves with stdout, or rejects with stderr. @param {string} cwd @param {string[]} args */
-function git(cwd, args) {
+/**
+ * Runs git in `cwd`: resolves with stdout, or rejects with stderr. `input` is what its stdin is given.
+ * @param {string} cwd @param {string[]} args @param {string} [input]
+ */
+function git(cwd, args, input) {
   return new Promise((resolve, reject) => {
-    const child = spawn("git", ["-c", "core.quotepath=false", ...args], { cwd, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("git", ["-c", "core.quotepath=false", ...args], { cwd, stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     let err = "";
     child.stdout.on("data", (c) => { out += String(c); });
     child.stderr.on("data", (c) => { err += String(c); });
+    // A command that exits before reading its input closes the pipe first; that is not a failure of ours.
+    child.stdin.on("error", () => {});
+    child.stdin.end(input ?? "");
     child.once("error", (problem) => reject(new CommandError(`git could not be started: ${problem.message}`)));
     child.once("close", (code) => (code === 0 ? resolve(out) : reject(new CommandError(err.trim() || out.trim()))));
   });
@@ -1023,19 +1046,33 @@ async function removeAddedFile(root, path) {
 }
 
 /**
+ * Puts each of these paths back as HEAD has it, in the index and the working tree alike, and
+ * removes those HEAD does not know, with the directories they brought. Only these paths are
+ * touched, so what the user staged elsewhere stays staged; none of them is staged here.
+ * @param {string} root @param {string[]} changed */
+async function restorePaths(root, changed) {
+  if (!changed.length) return;
+  /** @type {string[]} */
+  const kept = [];
+  for (const path of changed) {
+    if (await git(root, ["cat-file", "-e", `HEAD:${path}`]).then(() => true, () => false)) kept.push(path);
+  }
+  // Out of the index first, so a file HEAD does not know has no copy left once it is removed.
+  await git(root, ["reset", "-q", "--", ...changed]);
+  if (kept.length) await git(root, ["checkout", "HEAD", "--", ...kept]);
+  for (const path of changed) {
+    if (!kept.includes(path)) await removeAddedFile(root, path);
+  }
+}
+
+/**
  * Puts the current branch back as it was before a squash merge that is still only staged: the
  * index to HEAD, and every path the branch changed to its committed content, or gone if the
  * branch had added it. Only those paths are touched, and none of them held the user's work: that
  * was checked before the merge.
  * @param {string} root @param {string[]} changed */
 async function undoMerge(root, changed) {
-  await git(root, ["reset", "-q"]);
-  const kept = [];
-  for (const path of changed) {
-    if (await git(root, ["cat-file", "-e", `HEAD:${path}`]).then(() => true, () => false)) kept.push(path);
-    else await removeAddedFile(root, path);
-  }
-  if (kept.length) await git(root, ["checkout", "HEAD", "--", ...kept]);
+  await restorePaths(root, changed);
   // A squash leaves its message for the next commit. Do not leave that in the user's repository.
   const message = await git(root, ["rev-parse", "--git-path", "SQUASH_MSG"]).then((out) => out.trim(), () => "");
   if (message) await rm(resolve(root, message), { force: true });
@@ -1045,15 +1082,70 @@ async function undoMerge(root, changed) {
 const changedPaths = (root, base, branch) => gitList(root, ["diff", "--no-renames", "--name-only", "-z", base, branch]);
 
 /**
+ * What git sees as uncommitted in `root`, each entry as its porcelain v1 gives it with `-z`: the
+ * two status columns and the path, of a file changed, staged, deleted or untracked — a directory's
+ * files one by one. Those under `own` are left out, when given.
+ * @param {string} root @param {(path: string) => boolean} [own] @returns {Promise<{status: string, path: string}[]>}
+ */
+async function dirtyEntries(root, own) {
+  /** @type {{status: string, path: string}[]} */
+  const entries = (await gitList(root, ["status", "--porcelain=v1", "-z", "-uall", "--no-renames"])).map((/** @type {string} */ entry) => ({ status: entry.slice(0, 2), path: entry.slice(3) }));
+  return own ? entries.filter((entry) => !own(entry.path)) : entries;
+}
+
+/**
+ * The files among them that are uncommitted in the working tree alone, nothing of them staged.
+ * What is staged is the user's: a subagent on the current branch never stages, so anything the
+ * index holds beside HEAD was put there by the user, and is theirs to commit or unstage.
+ * @param {{status: string, path: string}[]} entries */
+const unstagedPaths = (entries) => entries.filter((entry) => entry.status === "??" || entry.status.startsWith(" ")).map((entry) => entry.path);
+
+/**
+ * Whether a file in the repository is the skill's own data: state, events, worktrees. A landing
+ * on the current branch never commits them and a failure never puts them back, whatever a subagent
+ * left there. None are when the data directory is outside the repository.
+ * @param {string} root @param {string} dataDir @returns {(path: string) => boolean} */
+function ownWithin(root, dataDir) {
+  const own = relative(root, dataDir).split(sep).join("/");
+  if (own === "" || own === ".." || own.startsWith("../")) return () => false;
+  return (path) => path === own || path.startsWith(`${own}/`);
+}
+
+/**
+ * What each of these files holds, as the blob git would give it: null for one that is not a file
+ * git can read, a submodule say, which is then never found changed.
+ * @param {string} root @param {string[]} paths @returns {Promise<Record<string, string | null>>} */
+async function blobsOf(root, paths) {
+  /** @type {Record<string, string | null>} */
+  const blobs = Object.fromEntries(paths.map((path) => [path, null]));
+  const files = [];
+  for (const path of paths) {
+    if (await lstat(join(root, path)).then((info) => info.isFile(), () => false)) files.push(path);
+  }
+  if (!files.length) return blobs;
+  const hashes = (await git(root, ["hash-object", "--stdin-paths"], `${files.join("\n")}\n`)).trim().split("\n");
+  files.forEach((path, at) => { blobs[path] = hashes[at] ?? null; });
+  return blobs;
+}
+
+/**
+ * Nothing is committed onto the current branch, and no task starts on one, while the user has
+ * anything staged: the commit would take it along. It is theirs to commit or unstage.
+ * @param {string} root @param {string} doing @param {string} then What becomes of the task meanwhile */
+async function assertNothingStaged(root, doing, then) {
+  const staged = await gitList(root, ["diff", "--cached", "--name-only", "-z"]);
+  if (staged.length) {
+    throw new CommandError(`${doing} is blocked by the staged changes in your index (${staged.join(", ")}): nothing was touched. Commit or unstage them yourself; ${then}`, 3);
+  }
+}
+
+/**
  * A landing may merge into the current branch only where the user has nothing going: the merge
  * would overwrite their uncommitted changes, and the commit would take whatever they staged. With
  * either in the way nothing is touched, and the task waits for them.
  * @param {string} root @param {string} taskId @param {string[]} changed */
 async function assertNothingOfTheUsers(root, taskId, changed) {
-  const staged = await gitList(root, ["diff", "--cached", "--name-only", "-z"]);
-  if (staged.length) {
-    throw new CommandError(`Landing ${taskId} is blocked by the staged changes in your index (${staged.join(", ")}): nothing was touched. Commit or unstage them yourself; the task stays dispatched until then`, 3);
-  }
+  await assertNothingStaged(root, `Landing ${taskId}`, "the task stays dispatched until then");
   const dirty = (await gitList(root, ["status", "--porcelain=v1", "-z", "--", ...changed])).map((/** @type {string} */ entry) => entry.slice(3));
   if (dirty.length) {
     throw new CommandError(`Landing ${taskId} is blocked by your uncommitted changes to ${dirty.join(", ")}: nothing was touched. Commit or move them yourself; the task stays dispatched until then`, 3);
@@ -1061,9 +1153,48 @@ async function assertNothingOfTheUsers(root, taskId, changed) {
 }
 
 /**
- * Gives a task to a subagent: a branch and a worktree of its own, from the current HEAD. Every
- * check comes before anything is created, so a refused dispatch leaves the repository as it was.
- * The Plan's worktree setup is not run here: it is the project's, and the agent runs it.
+ * Gives a task to a subagent on the current branch: nothing is created. What is uncommitted at
+ * that moment is recorded with the task, so that landing commits only what the task changes and
+ * a failure puts back only that. The index has to be empty: the commit at landing would take
+ * whatever is staged.
+ * @param {string} dataDir @param {string} reqId @param {string} taskId @param {string} root @param {string} base */
+async function dispatchOnBranch(dataDir, reqId, taskId, root, base) {
+  await assertNothingStaged(root, `Dispatching ${taskId}`, "dispatch again once they are gone");
+  const branch = (await git(root, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
+  const baseline = { head: base, dirty: await blobsOf(root, (await dirtyEntries(root, ownWithin(root, dataDir))).map((entry) => entry.path)) };
+  await patchState(dataDir, {
+    requirements: [{ id: reqId, tasks: [{ id: taskId, status: "doing", by: "subagent", isolated: false, onBranch: branch, baseline }] }],
+  });
+  console.log(JSON.stringify({ workspace: root, branch, base }));
+}
+
+/**
+ * A subagent working in the main workspace without isolation runs alone: nothing is dispatched
+ * beside it, since both would edit the same files and the first to land would commit them all. A
+ * task bound for the current branch waits for every other subagent task, in a worktree or not:
+ * landing that one merges into the workspace this one works in. Main-agent tasks are the agent's
+ * to order. The gate is the whole project's: the workspace is one.
+ * @param {State} state @param {string} reqId @param {string} taskId */
+function assertRunningAlone(state, reqId, taskId) {
+  /** @param {(task: TaskItem) => boolean} which @returns {string} */
+  const inProgress = (which) => state.requirements
+    .flatMap((req) => req.tasks.filter((task) => task.status === "doing" && task.by === "subagent" && which(task)).map((task) => `${task.id} of ${req.id}`))
+    .join(", ");
+  const unisolated = inProgress((task) => task.isolated === false);
+  if (unisolated) {
+    throw new CommandError(`Task ${taskId} of ${reqId} cannot be dispatched: ${unisolated} is being done in the main workspace, where only one task runs at a time. Wait until it lands or fails`);
+  }
+  const running = state.settings.isolation === "current-branch" ? inProgress(() => true) : "";
+  if (running) {
+    throw new CommandError(`Task ${taskId} of ${reqId} would work on the current branch, where only one task runs at a time, and ${running} is still in progress. Wait until it lands or fails`);
+  }
+}
+
+/**
+ * Gives a task to a subagent: in a worktree of its own, or on the current branch when that is
+ * where the project sends subagents. Every check comes before anything is created, so a refused
+ * dispatch leaves the repository as it was. The Plan's worktree setup is not run here: it is the
+ * project's, and the agent runs it.
  * @param {string} dataDir @param {string} reqId @param {string} taskId */
 async function dispatch(dataDir, reqId, taskId) {
   const state = await readState(dataDir);
@@ -1077,15 +1208,17 @@ async function dispatch(dataDir, reqId, taskId) {
   }
   const waiting = (task.dependsOn || []).filter((dep) => req.tasks.find((t) => t.id === dep)?.status !== "done");
   if (waiting.length) throw new CommandError(`Task ${taskId} waits for ${waiting.join(", ")} to be done`);
-  const branch = `happy-coding/${reqId}/${taskId}`;
-  const worktree = join(dataDir, "worktrees", `${reqId}-${taskId}`);
+  assertRunningAlone(state, reqId, taskId);
   await assertGitProject(dirname(dataDir));
   const root = await repoRoot(dirname(dataDir));
+  const base = (await git(root, ["rev-parse", "HEAD"])).trim();
+  if (state.settings.isolation === "current-branch") return dispatchOnBranch(dataDir, reqId, taskId, root, base);
+  const branch = `happy-coding/${reqId}/${taskId}`;
+  const worktree = join(dataDir, "worktrees", `${reqId}-${taskId}`);
   const taken = existsSync(worktree)
     || (await git(root, ["branch", "--list", branch])).trim() !== ""
     || (await git(root, ["worktree", "list", "--porcelain"])).includes(`branch refs/heads/${branch}\n`);
   if (taken) throw new CommandError(`Task ${taskId} still has a worktree or branch from an earlier dispatch: remove ${worktree} and ${branch} first`);
-  const base = (await git(root, ["rev-parse", "HEAD"])).trim();
   await git(root, ["worktree", "add", "-b", branch, worktree, base]);
   try {
     await patchState(dataDir, {
@@ -1098,6 +1231,12 @@ async function dispatch(dataDir, reqId, taskId) {
   console.log(JSON.stringify({ worktree, branch, base }));
 }
 
+/** The files that were already uncommitted when a task was dispatched, and hold something else now. @param {string} root @param {Baseline} baseline @returns {Promise<string[]>} */
+async function touchedSince(root, baseline) {
+  const now = await blobsOf(root, Object.keys(baseline.dirty));
+  return Object.keys(baseline.dirty).filter((path) => baseline.dirty[path] !== null && now[path] !== baseline.dirty[path]);
+}
+
 /**
  * Lands a dispatched task: the branch is tested in its worktree, squashed into the current branch,
  * tested there, and only then committed as `<task>: <title>`. Anything that fails leaves the
@@ -1108,11 +1247,14 @@ async function land(dataDir, reqId, taskId, testCommand) {
   const project = dirname(dataDir);
   const req = requirementOf(await readState(dataDir), reqId);
   const task = taskOf(req, taskId);
-  if (!task.worktree) throw new CommandError(`Task ${taskId} in ${reqId} is not dispatched: there is nothing to land`);
-  const { branch, base } = task.worktree;
-  const worktree = join(dataDir, "worktrees", `${reqId}-${taskId}`);
+  // On the current branch a task counts as dispatched for as long as it is doing with its baseline.
+  const onBranch = task.status === "doing" ? task.baseline : undefined;
+  if (!task.worktree && !onBranch) throw new CommandError(`Task ${taskId} in ${reqId} is not dispatched: there is nothing to land`);
   if (!testCommand.length) throw new CommandError("Usage: node server.mjs land <requirement> <task> -- <test command>");
   const root = await repoRoot(project);
+  if (onBranch) return landOnBranch(dataDir, reqId, task, onBranch, testCommand, root);
+  const { branch, base } = /** @type {NonNullable<TaskItem["worktree"]>} */ (task.worktree);
+  const worktree = join(dataDir, "worktrees", `${reqId}-${taskId}`);
   // Back to todo for the main agent to redo: nothing is left of the dispatch that was.
   const giveBack = async (/** @type {string} */ why) => {
     await dropWorktree(root, worktree, branch);
@@ -1151,15 +1293,60 @@ async function land(dataDir, reqId, taskId, testCommand) {
 }
 
 /**
+ * Lands a task that was done on the current branch. Only what became uncommitted after its
+ * dispatch is committed, as `<task>: <title>`: a file that already held the user's changes is
+ * left as it is, and named when the task changed it as well. Whatever fails puts the task's own
+ * changes back, and hands it back to be redone. Nothing of the user's is touched, staged or
+ * committed: what is staged is theirs, so nothing lands while anything is.
+ * @param {string} dataDir @param {string} reqId @param {TaskItem} task @param {Baseline} baseline @param {string[]} testCommand @param {string} root */
+async function landOnBranch(dataDir, reqId, task, baseline, testCommand, root) {
+  const taskId = task.id;
+  // Asked before anything else, so nothing the user staged is ever put back.
+  await assertNothingStaged(root, `Landing ${taskId}`, "the task stays dispatched until then");
+  const changed = unstagedPaths(await dirtyEntries(root, ownWithin(root, dataDir))).filter((path) => !(path in baseline.dirty));
+  const touched = await touchedSince(root, baseline);
+  /** @param {string} why */
+  const giveBack = async (why) => {
+    // Read again: the test run may have left files of its own behind.
+    const left = unstagedPaths(await dirtyEntries(root, ownWithin(root, dataDir))).filter((path) => !(path in baseline.dirty));
+    await restorePaths(root, [...new Set([...changed, ...left])]);
+    await patchState(dataDir, { requirements: [{ id: reqId, tasks: [{ id: taskId, status: "todo", redo: true, by: null, isolated: null, onBranch: null, baseline: null }] }] });
+    const apart = touched.length ? `, except in ${touched.join(", ")}, which already held your uncommitted changes before the dispatch` : "";
+    throw new CommandError(`Landing ${taskId} failed: ${why}. The files the task changed are back as they were${apart}, and the task is back to todo, to be redone`, 2);
+  };
+  if (!changed.length && !touched.length) return giveBack("it changes no files");
+  const inMain = await runTest(testCommand, root);
+  if (inMain.code !== 0) return giveBack(`the tests failed in the main workspace\n${inMain.output}`);
+  // Asked again right before the commit, which is the moment that matters.
+  await assertNothingStaged(root, `Landing ${taskId}`, "the task stays dispatched until then");
+  if (changed.length) {
+    try {
+      await git(root, ["add", "-A", "--", ...changed]);
+      await git(root, ["commit", "-q", "-m", `${taskId}: ${task.title}`]);
+    } catch (refused) {
+      return giveBack(`the commit was refused\n${refused instanceof Error ? refused.message : String(refused)}`);
+    }
+  }
+  await patchState(dataDir, { requirements: [{ id: reqId, tasks: [{ id: taskId, status: "done", tdd: "green", baseline: null }] }] });
+  const commit = changed.length ? (await git(root, ["rev-parse", "HEAD"])).trim() : "";
+  console.log(JSON.stringify({ ok: true, task: taskId, ...(commit ? { commit } : {}), ...(touched.length ? { leftUncommitted: touched } : {}) }));
+}
+
+/**
  * Ends a dispatch without a landing: the subagent failed or timed out, or its worktree could not
- * run the tests. The worktree and branch go, and the task is back to todo to be redone.
+ * run the tests. The worktree and branch go, and the task is back to todo to be redone. For a
+ * task done on the current branch, what it left in the workspace is put back as it was at its
+ * dispatch; what the user had uncommitted before is left alone.
  * @param {string} dataDir @param {string} reqId @param {string} taskId */
 async function fail(dataDir, reqId, taskId) {
   const project = dirname(dataDir);
-  taskOf(requirementOf(await readState(dataDir), reqId), taskId);
+  const req = requirementOf(await readState(dataDir), reqId);
+  const task = taskOf(req, taskId);
   const root = await repoRoot(project).catch(() => project);
+  const baseline = task.status === "doing" ? task.baseline : undefined;
+  if (baseline) await restorePaths(root, unstagedPaths(await dirtyEntries(root, ownWithin(root, dataDir))).filter((path) => !(path in baseline.dirty)));
   await dropWorktree(root, join(dataDir, "worktrees", `${reqId}-${taskId}`), `happy-coding/${reqId}/${taskId}`);
-  await patchState(dataDir, { requirements: [{ id: reqId, tasks: [{ id: taskId, status: "todo", redo: true, by: null, isolated: null, worktree: null }] }] });
+  await patchState(dataDir, { requirements: [{ id: reqId, tasks: [{ id: taskId, status: "todo", redo: true, by: null, isolated: null, worktree: null, onBranch: null, baseline: null }] }] });
   console.log(JSON.stringify({ ok: true, task: taskId, redo: true }));
 }
 

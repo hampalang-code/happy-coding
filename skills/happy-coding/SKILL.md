@@ -1,6 +1,6 @@
 ---
 name: happy-coding
-description: Local-first Agent ↔ HTML live collaboration workbench. Walks a requirement through seven stages — Grilling (design-tree interview), detailed PRD, engineering Design (behind a second design-tree interview, confirmed before it is written), to-spec Spec, Plan (phased task breakdown), TDD Build, and five-dimension Review (code-reviewer — correctness, readability, architecture, security, performance) — with global top-bar settings for executor and manual/auto start. Runs per-project with zero install and zero backend dependencies.
+description: Local-first Agent ↔ HTML live collaboration workbench. Walks a requirement through seven stages — Grilling (design-tree interview), detailed PRD, engineering Design (behind a second design-tree interview, confirmed before it is written), to-spec Spec, Plan (phased task breakdown), TDD Build, and five-dimension Review (code-reviewer — correctness, readability, architecture, security, performance) — with global top-bar settings for executor, subagent isolation (a worktree per task, or the current branch) and manual/auto start. Runs per-project with zero install and zero backend dependencies.
 ---
 
 # happy-coding
@@ -28,7 +28,7 @@ files in the project workspace.
 | 2. Design | `design` | `design` | engineering design: stack, architecture, structure, data model, API, component tree, test seams — **written only after a second interview on the design tree is confirmed** | the user confirms the interview (**确认共识，生成 Design**), then approves the document |
 | 3. Spec | `spec` | `spec` | synthesis of Grilling + PRD + Design in the `to-spec` template | the user approves |
 | 4. Plan | `plan` | `plan` + `tasks` | read-only plan overview + small, verifiable, vertically sliced tasks with acceptance criteria & dependencies | the user approves |
-| 5. Build | `build` | `tasks` | test-first (`tdd`) at pre-agreed seams; main agent serial (commit per task), subagents parallel up to 3 in git worktrees | you, when all tasks and full suite are green |
+| 5. Build | `build` | `tasks` | test-first (`tdd`) at pre-agreed seams; main agent serial (commit per task), subagents parallel up to 3 in git worktrees, or one at a time on the current branch | you, when all tasks and full suite are green |
 | 6. Review | `review` | `reviews` | one read-only reviewer on `code-reviewer`'s five dimensions, with a verdict; you verify every finding with `agentNote` and keep them all | the user: rework, or **通过并完成** (`done`) |
 
 The user reacts in the page; you block in `wait` whenever the next move is theirs.
@@ -339,9 +339,12 @@ Set `stage: "plan"` with `plan` and `tasks`, `agent.status: "waiting"`, and `wai
 
 ## Global settings and manual start
 
-The top bar of the page holds two **project-wide settings** that apply to every requirement:
+The top bar of the page holds three **project-wide settings** that apply to every requirement:
 
 - **`settings.executor`** — `"main"` or `"subagent"`. Defaults to `"main"`.
+- **`settings.isolation`** — `"worktree"` or `"current-branch"`: where a subagent does its task, in
+  a git worktree of its own or in the main workspace on the current branch. Defaults to
+  `"worktree"`. It says nothing about the main agent, which works on the current branch anyway.
 - **`settings.start`** — `"auto"` or `"manual"`. Defaults to `"auto"`.
 
 Changes arrive immediately as `settings.change` events and are derived by the server on every
@@ -352,6 +355,8 @@ server's.** A patch carrying `settings`, `defaults`, or `build` is refused whole
 - **Switching `executor`** affects tasks started *after* the switch; any task already `doing`
   finishes where it is. Tasks marked `redo: true` after a subagent failure are always redone
   serially by the main agent.
+- **Switching `isolation`** is the same: a task already `doing` finishes where it was dispatched,
+  and `land` / `fail` go by what the task recorded, not by the setting of the moment.
 - **Switching `start`** never interrupts an active round of Build:
   - The mode in force at the moment a requirement enters `build` governs that round.
   - Under `"manual"`, `build.started` is `false` until the user clicks **开始实现**
@@ -369,9 +374,9 @@ server's.** A patch carrying `settings`, `defaults`, or `build` is refused whole
 ## 5. Build: TDD at pre-agreed seams
 
 Build follows `tdd`: the red → green loop, and the rules that make that loop produce tests worth
-keeping. Every rule below applies on every cycle. Read `show <req-id>` for `settings.executor` and
-`build.started`. Read `GLOSSARY.md` and respect `docs/adr/` so names and interfaces match the
-domain language.
+keeping. Every rule below applies on every cycle. Read `show <req-id>` for `settings.executor`,
+`settings.isolation` and `build.started`. Read `GLOSSARY.md` and respect `docs/adr/` so names and
+interfaces match the domain language.
 
 Main-agent tasks run **one at a time, in dependency order**. `subagent` tasks follow the dispatch
 and parallelism rules below.
@@ -443,40 +448,62 @@ first and continue through the red → green loop.
 
 **Dispatching `subagent` tasks (`settings.executor === "subagent"`):**
 
-Never improvise git worktree or merge commands — the server owns them through three subcommands:
+Never improvise git worktree or merge commands — the server owns them through three subcommands.
+Where a task is done is `settings.isolation`: in a worktree of its own (`"worktree"`), or in the
+main workspace on the current branch (`"current-branch"`). Read it from `show` with the executor.
 
 1. Run `node $SKILL/server.mjs dispatch <req-id> <task-id>`. It checks preconditions (stage is
    `build`, task is `todo`, `settings.executor === "subagent"`, `build.started === true`,
-   all `dependsOn` are `done`, git repo has commits), creates branch `happy-coding/<req-id>/<task-id>`
-   and worktree `.happy-coding/worktrees/<req-id>-<task-id>` from `HEAD`, marks the task `doing`
-   (`by: "subagent"`, `isolated: true`), and prints `{ worktree, branch, base }`.
-2. If Design has a `## worktree 启动` section, run those commands inside `worktree`. If setup
-   fails, run `node $SKILL/server.mjs fail <req-id> <task-id>` and leave the task to redo.
+   all `dependsOn` are `done`, git repo has commits) and marks the task `doing`
+   (`by: "subagent"`). What it creates and prints depends on `settings.isolation`:
+   - `"worktree"`: branch `happy-coding/<req-id>/<task-id>` and worktree
+     `.happy-coding/worktrees/<req-id>-<task-id>` are created from `HEAD`; the task is
+     `isolated: true`; it prints `{ worktree, branch, base }`.
+   - `"current-branch"`: nothing is created, and the index must be empty (exit code `3` names
+     what is staged). The task is `isolated: false` and records what was uncommitted when it
+     started (`baseline`); it prints `{ workspace, branch, base }`.
+2. In a worktree only: if Design has a `## worktree 启动` section, run those commands inside
+   `worktree`. If setup fails, run `node $SKILL/server.mjs fail <req-id> <task-id>` and leave the
+   task to redo. On the current branch the workspace is set up already; nothing is run.
 3. Spawn a subagent with a fresh, self-contained brief: the task (`title`, `detail`, `acceptance`,
    `verify`, `files`), relevant Spec and Design sections, outputs of completed dependencies, its
-   approved test seam, the `worktree` path, and these rules — follow the red → green TDD loop
-   above (no implementation-coupled/tautological/horizontal-sliced tests, run typecheck & tests),
-   touch nothing outside `worktree`, never touch `.happy-coding/`, never push, commit the finished
-   change on its branch, leave `worktree` clean, and report back the test command, result, and
-   commit SHA.
+   approved test seam, where it works, and these rules — follow the red → green TDD loop above (no
+   implementation-coupled/tautological/horizontal-sliced tests, run typecheck & tests), touch
+   nothing outside the place it was given, never touch `.happy-coding/`, never push, and:
+   - in a worktree: commit the finished change on its branch, leave `worktree` clean, and report
+     back the test command, result, and commit SHA;
+   - on the current branch: work in `workspace` itself, **never commit, stage or stash**, leave
+     the user's uncommitted changes as they are, and report back the test command and result.
 4. When the subagent returns:
-   - On success, run `node $SKILL/server.mjs land <req-id> <task-id> -- <test command>`. It runs
-     the tests in `worktree`, squash-merges onto the current branch, runs the tests in the main
-     workspace, commits `<task-id>: <title>`, removes the worktree and branch, and marks the task
-     `done` (`tdd: "green"`).
-   - On failure or timeout, run `node $SKILL/server.mjs fail <req-id> <task-id>`.
-   - Exit code `2` from `land` (or `fail`) means the worktree and branch are gone and the task is
-     back to `todo` with `redo: true` — leave it for the main agent to redo serially after the
-     current parallel batch settles.
-   - Exit code `3` from `land` means the user has staged changes or uncommitted edits overlapping
-     the merge. Nothing was touched. Stop, post a `thread` message naming the files from stderr,
-     set `agent.status: "waiting"`, and `wait`. **Never run `git stash` and never commit the
-     user's changes for them.**
+   - On success, run `node $SKILL/server.mjs land <req-id> <task-id> -- <test command>`.
+     - In a worktree: it runs the tests in `worktree`, squash-merges onto the current branch,
+       runs the tests in the main workspace, commits `<task-id>: <title>`, removes the worktree
+       and branch, and marks the task `done` (`tdd: "green"`).
+     - On the current branch: it runs the tests in the main workspace, commits only the files
+       that became uncommitted after the dispatch as `<task-id>: <title>`, and marks the task
+       `done`. A file that was already uncommitted before the dispatch is never committed; when
+       the task changed it as well, `land` names it in `leftUncommitted` — say so in `thread` and
+       leave it to the user.
+   - On failure or timeout, run `node $SKILL/server.mjs fail <req-id> <task-id>`. On the current
+     branch it puts the files that became uncommitted after the dispatch back as they were.
+     Whatever is staged is the user's — a subagent never stages — and stays as it is.
+   - Exit code `2` from `land` (or `fail`) means the task is back to `todo` with `redo: true` and
+     nothing is left of the dispatch — in a worktree the worktree and branch are gone, on the
+     current branch the files the task changed are back as they were. Leave it for the main agent
+     to redo serially once the tasks in flight have settled.
+   - Exit code `3` from `land` (or from `dispatch` on the current branch) means the user has
+     staged changes, or — in a worktree — has uncommitted edits overlapping the merge. Nothing was
+     touched. Stop, post a `thread` message naming the files from stderr, set
+     `agent.status: "waiting"`, and `wait`. **Never run `git stash` and never commit the user's
+     changes for them.**
    - `Another happy-coding command is writing` means another command holds the project lock: wait
      for it to finish and retry.
-5. **Parallelism:** independent `subagent` tasks whose dependencies are all `done` may run in
-   parallel, up to **3** at a time (or fewer if your environment caps lower). Main-agent tasks and
-   `redo: true` tasks always run serially, and never while a subagent is running.
+5. **Parallelism:** in worktrees, independent `subagent` tasks whose dependencies are all `done`
+   may run in parallel, up to **3** at a time (or fewer if your environment caps lower). On the
+   current branch one task runs at a time: the server refuses a dispatch while an unisolated
+   subagent task is `doing`, and refuses to dispatch onto the current branch while any subagent
+   task is `doing`, in either case naming the task to wait for. Main-agent tasks and `redo: true`
+   tasks always run serially, and never while a subagent is running.
 6. **Degraded paths:**
    - Not a git repository (or no commits yet): run subagent tasks serially in the main workspace,
      patching `{ id, status: "doing", by: "subagent", isolated: false }`, and tell the user in
@@ -669,7 +696,7 @@ Only the user turns a finding into work. The page sends `review.decide` with `ac
 | `kind` | meaning | what you do |
 | --- | --- | --- |
 | `req.create`, `req.rename`, `req.delete` | left-pane edits | already in state on read; raise `agent.handled` and act on it (a new one starts Grilling) |
-| `settings.change` | top-bar change to `executor` or `start` | already reflected in `settings`; raise `agent.handled`; if waiting on manual start and `start: "auto"`, confirm `build.started` and begin |
+| `settings.change` | top-bar change to `executor`, `isolation` or `start` | already reflected in `settings`; raise `agent.handled`; if waiting on manual start and `start: "auto"`, confirm `build.started` and begin |
 | `grill.send` | one round of answers: `answers: [{ id, accept?, option?, text? }]`; `stage` is `"grill"` or `"design"`, the interview it is for | record answers, recompute that tree's frontier, ask its next round (or set `grillReady` / `designReady: true`), `wait` |
 | `grill.finish` | user confirmed shared understanding (or ended early) | `stage: "grill"`: write detailed 7-section PRD, `stage: "prd"`, `wait`. `stage: "design"`: write the Design, `wait` |
 | `stage.send` | edits or feedback on `stage` (`content` for documents; `plan` also carries `tasks` + `removedTaskIds`; `text` otherwise) | apply feedback, raise `agent.handled`, `wait` |
