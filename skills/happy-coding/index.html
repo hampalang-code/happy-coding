@@ -842,24 +842,30 @@
       return card;
     }
 
-    // The questions of one interview by round, each as a card.
+    // The questions of one interview by round, each as a card. The pane scrolls the whole list;
+    // rebuilding it removes the focused button, and a browser can then move the scroll position
+    // to the top (Quark's Chromium 144 does, the bundled one in the tests does not). Keep the
+    // user where they were answering.
     function renderQuestions(container, questions, req, scope, readOnly) {
+      const scroller = container.closest(".pane-body");
+      const scrollTop = scroller?.scrollTop || 0;
       container.replaceChildren();
       if (questions.length === 0) {
         if (!readOnly) container.append(el("div", "empty", INTERVIEWS[scope].waiting));
-        return;
-      }
-      let lastRound = null;
-      for (const q of questions) {
-        if (q.round && q.round !== lastRound) {
-          const divider = document.createElement("div");
-          divider.className = "round-divider";
-          divider.textContent = `第 ${q.round} 轮`;
-          container.append(divider);
-          lastRound = q.round;
+      } else {
+        let lastRound = null;
+        for (const q of questions) {
+          if (q.round && q.round !== lastRound) {
+            const divider = document.createElement("div");
+            divider.className = "round-divider";
+            divider.textContent = `第 ${q.round} 轮`;
+            container.append(divider);
+            lastRound = q.round;
+          }
+          container.append(questionCard(req, q, scope, readOnly));
         }
-        container.append(questionCard(req, q, scope, readOnly));
       }
+      if (scroller && scrollTop > 0) scroller.scrollTop = scrollTop;
     }
 
     function renderGrill(req, scope) {

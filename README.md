@@ -92,7 +92,7 @@ npm test
 npm run typecheck
 ```
 
-`npm test` 使用 Node 自带的测试运行器，每条用例只断言一件事。页面用例通过 Playwright 驱动真实 Chromium，派发与收尾的用例在真实的临时 git 仓库里跑；启动、等待与清理共用 `test/harness.mjs`。其中一条完整走完七个阶段。
+`npm test` 使用 Node 自带的测试运行器，每条用例只断言一件事。页面用例通过 Playwright 驱动真实 Chromium，派发与收尾的用例在真实的临时 git 仓库里跑；启动、等待与清理共用 `test/harness.mjs`。其中一条完整走完七个阶段。`HAPPY_CODING_BROWSER=<浏览器可执行文件>` 可以让页面用例跑在你实际使用的 Chromium 浏览器里。
 
 ## 目录
 

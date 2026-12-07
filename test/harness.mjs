@@ -197,7 +197,12 @@ export async function startBrowser(t, prefix) {
   const cwd = await tempProject(t, prefix);
   const server = await startProjectServer(cwd, t);
   const stops = stopsOf(t);
-  const browser = await chromium.launch();
+  // The bundled Chromium by default; HAPPY_CODING_BROWSER points the suite at another
+  // Chromium-based browser (the one the user actually opens the page in).
+  const browserPath = process.env.HAPPY_CODING_BROWSER;
+  const browser = await chromium.launch(browserPath
+    ? { executablePath: browserPath, args: ["--no-first-run", "--no-default-browser-check"] }
+    : {});
   stops.push(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
   // The page polls inside a try/catch, so a script error would otherwise fail silently.
